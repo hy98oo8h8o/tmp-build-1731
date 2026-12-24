@@ -399,7 +399,7 @@ struct ConversationView: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(Color.white.opacity(0.97).ignoresSafeArea(edges: .top))
+        .background(Color(hex: ArcLook.now.page[0]).opacity(0.97).ignoresSafeArea(edges: .top))
         .overlay(alignment: .bottom) { Rectangle().fill(ArcRingPalette.hairlineOnPage).frame(height: 0.7) }
     }
 
@@ -494,22 +494,24 @@ private struct Bubble: View {
         return result
     }
 
+    @AppStorage("arcRingTextSize") private var textSize = 17.0
+
     var body: some View {
-        let ink = mine ? ArcRingPalette.textOnGlass : ArcRingPalette.textOnPage
+        let ink = mine ? ArcRingPalette.mineInk : ArcRingPalette.textOnPage
         HStack(spacing: 0) {
             if mine { Spacer(minLength: 56) }
             VStack(alignment: .leading, spacing: 6) {
                 if let closed {
-                    Text(closed).font(.arc(.body)).fixedSize(horizontal: false, vertical: true)
+                    Text(closed).font(.arcText(textSize)).fixedSize(horizontal: false, vertical: true)
                     Text(L("Show all")).font(.arc(.footnote, .semibold)).opacity(0.75)
                 } else {
-                    Text(linked).font(.arc(.body)).tint(ink).fixedSize(horizontal: false, vertical: true)
+                    Text(linked).font(.arcText(textSize)).tint(ink).fixedSize(horizontal: false, vertical: true)
                     if open { Text(L("Show less")).font(.arc(.footnote, .semibold)).opacity(0.75) }
                 }
             }
                 .foregroundStyle(ink)
                 .padding(.horizontal, 15).padding(.vertical, 10)
-                .background(mine ? AnyShapeStyle(ArcRingPalette.glass) : AnyShapeStyle(ArcRingPalette.bubbleOnPage), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(mine ? AnyShapeStyle(ArcRingPalette.mine) : AnyShapeStyle(ArcRingPalette.bubbleOnPage), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ArcRingPalette.redFill, lineWidth: marked ? 2 : 0))
                 .contentShape(Rectangle())
                 .onTapGesture { if open || closed != nil { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } }

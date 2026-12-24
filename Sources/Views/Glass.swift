@@ -168,6 +168,8 @@ struct SilverLine: View {
 struct KeySheet: View {
     let keyHeight: CGFloat
     var longZero = false
+    /// Holding 2 to 9. nil = these keys have no second meaning (during a call).
+    var hold: ((Character) -> Void)?
     let press: (Character) -> Void
 
     var body: some View {
@@ -177,7 +179,10 @@ struct KeySheet: View {
                 HStack(spacing: 0) {
                     ForEach(Array(keys.enumerated()), id: \.offset) { column, key in
                         if column > 0 { Rectangle().fill(ArcRingPalette.groove).frame(width: 0.7) }
-                        if key == "0", longZero { ZeroKey(height: keyHeight, press: press) }
+                        if key == "0", longZero { HoldKey(key: "0", height: keyHeight, spoken: "Plus", press: { press("0") }, hold: { press("+") }) }
+                        else if let hold, "23456789".contains(key) {
+                            HoldKey(key: key, height: keyHeight, spoken: "Speed dial", press: { press(key) }, hold: { hold(key) })
+                        }
                         else {
                             Button { press(key) } label: { Color.clear.frame(maxWidth: .infinity).frame(height: keyHeight).contentShape(Rectangle()) }
                                 .buttonStyle(KeyStyle(key: key, height: keyHeight)).accessibilityLabel(L(KeyLetters.spoken(key)))
@@ -218,19 +223,22 @@ private struct KeyStyle: ButtonStyle {
     }
 }
 
-/// Tap = 0, hold = +. Two gestures: as a button, the hold came before the 0 was typed.
-private struct ZeroKey: View {
+/// Tap = the key, hold = its second meaning. Two gestures: as a button, the hold came before the key was typed.
+private struct HoldKey: View {
+    let key: Character
     let height: CGFloat
-    let press: (Character) -> Void
+    let spoken: String
+    let press: () -> Void
+    let hold: () -> Void
     @State private var down = false
     var body: some View {
-        KeyFace(key: "0", height: height, down: down)
-            .onTapGesture { press("0") }
-            .onLongPressGesture(minimumDuration: 0.5) { press("+") } onPressingChanged: { down = $0 }
+        KeyFace(key: key, height: height, down: down)
+            .onTapGesture(perform: press)
+            .onLongPressGesture(minimumDuration: 0.5, perform: hold) { down = $0 }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("0").accessibilityAddTraits(.isButton)
-            .accessibilityAction { press("0") }
-            .accessibilityAction(named: Text(L("Plus"))) { press("+") }
+            .accessibilityLabel(KeyLetters.spoken(key)).accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, press)
+            .accessibilityAction(named: Text(L(spoken)), hold)
     }
 }
 

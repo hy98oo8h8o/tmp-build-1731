@@ -15,9 +15,9 @@ struct FilterStrip<Item: Hashable>: View {
                     let on = item == chosen
                     Button { chosen = item } label: {
                         Text(L(title(item))).font(.arc(.subheadline, on ? .semibold : .regular))
-                            .foregroundStyle(on ? ArcRingPalette.textOnPage : ArcRingPalette.secondaryOnPage)
+                            .foregroundStyle(on ? ArcRingPalette.accent : ArcRingPalette.secondaryOnPage)
                             .frame(minHeight: 44).contentShape(Rectangle())
-                            .overlay(alignment: .bottom) { if on { Rectangle().fill(ArcRingPalette.textOnPage).frame(height: 1.5) } }
+                            .overlay(alignment: .bottom) { if on { Rectangle().fill(ArcRingPalette.accent).frame(height: 2) } }
                     }.buttonStyle(PressStyle()).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }

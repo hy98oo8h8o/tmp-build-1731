@@ -134,6 +134,7 @@ struct DialKeys: View {
     @State private var deleting: Task<Void, Never>?
     @State private var repeated = false
     @State private var adding = false
+    @State private var choosing: SpeedKey?
 
     init(bridge: BluetoothBridgeService, dialer: Dialer, height: CGFloat) {
         self.bridge = bridge
@@ -146,7 +147,7 @@ struct DialKeys: View {
         let key = min(70, max(44, (height - 190 - 150) / 4))
         let empty = dialer.number.isEmpty
         VStack(spacing: 10) {
-            KeySheet(keyHeight: key, longZero: true) { dialer.type($0) }
+            KeySheet(keyHeight: key, longZero: true, hold: holdKey) { dialer.type($0) }
             HStack(spacing: 10) {
                 Button { adding = true } label: { side("person.badge.plus") }
                     .buttonStyle(PressStyle()).accessibilityLabel(L("Add to contacts"))
@@ -165,9 +166,16 @@ struct DialKeys: View {
             .environment(\.layoutDirection, .leftToRight)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .sheet(item: $choosing) { item in SpeedPicker(bridge: bridge, item: item) { choosing = nil } }
         .sheet(isPresented: $adding) {
             ContactEditor(bridge: bridge, sim: bridge.sim, mode: .new(number: dialer.number)).arcSurroundings()
         }
+    }
+
+    /// Only on an empty line: in the middle of a number a slow finger must not start a call.
+    private func holdKey(_ key: Character) {
+        guard dialer.number.isEmpty else { dialer.type(key); return }
+        if let number = ArcExtras.shared.speed[String(key)] { Haptic.answer(); dialer.call(number, bridge) } else { Haptic.tap(); choosing = SpeedKey(key: key) }
     }
 
     private func side(_ icon: String) -> some View {

@@ -21,6 +21,7 @@ struct HomeView: View {
     @StateObject private var session = CallSession.shared
     @StateObject private var language = ArcLanguage.shared
     @StateObject private var dialer = Dialer()
+    @StateObject private var looks = ArcLooks.shared
     @ObservedObject private var readState = ReadState.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -57,7 +58,7 @@ struct HomeView: View {
                 }, cancel: { compose = false }).arcSurroundings()
             }
             .modifier(SimPhoneHost(sim: bridge.sim))
-            .tint(ArcRingPalette.textOnPage).preferredColorScheme(.light)
+            .tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
             .arcSurroundings()
     }
 
@@ -80,7 +81,7 @@ struct HomeView: View {
                     case .settings: SettingsView(bridge: bridge, sim: bridge.sim)
                     case .keypad: KeypadPage(bridge: bridge, dialer: dialer) { selectedTab = ArcTab.settings.rawValue }
                     }
-                }.id(language.choice)           // a new language builds the page again
+                }.id("\(language.choice)" + looks.look.id)           // a new language builds the page again
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { dock(height: geometry.size.height) }
         }
@@ -153,7 +154,7 @@ struct HomeView: View {
                     ArcTabBar(selected: $selectedTab, unread: bridge.unreadTexts)
                 }
             }
-            .id(language.choice)
+            .id("\(language.choice)" + looks.look.id)
             .glassSlab()
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: tab == .keypad)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: folded)

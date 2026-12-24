@@ -145,12 +145,27 @@ final class ArcRingE2E: XCTestCase {
             press("Back")
         }
         // 12. the new pages
-        for (i, name) in ["Calls and texts in numbers", "Latest codes", "Saved texts", "Reminders", "Quick replies", "Quiet times"].enumerated() {
+        for (i, name) in ["Calls and texts in numbers", "Speed dial", "Latest codes", "Saved texts", "Reminders", "Quick replies", "Quiet times"].enumerated() {
             tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
             for _ in 0..<4 where !row.isHittable { app.swipeUp() }
             check("page opens: " + name, row.exists && row.isHittable)
             if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("3\(i)-" + name) }
             let back = app.navigationBars.buttons.firstMatch; if back.exists { back.tap() }
+        }
+        // 13. every look
+        func openLook() { tab("Messages"); tab("Settings"); app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Look,")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1) }
+        for (i, name) in ["Midnight", "Racing Red", "Brushed Silver", "Deep Sea", "Black Cherry", "Champagne", "Porcelain"].enumerated() {
+            openLook()
+            let swatch = app.buttons[name].firstMatch
+            if !swatch.isHittable { app.buttons.matching(NSPredicate(format: "label IN %@", ["Deep Sea", "Brushed Silver"])).firstMatch.swipeLeft() }
+            if swatch.exists { swatch.tap() }
+            Thread.sleep(forTimeInterval: 1); if i == 0 { shot("40-looks") }
+            let use = app.buttons["Use this look"].firstMatch
+            check("look can be chosen: " + name, use.exists && use.isEnabled)
+            if use.exists { use.tap() }
+            Thread.sleep(forTimeInterval: 1)
+            check("look is on, still on its page: " + name, app.buttons["This is your look"].firstMatch.exists)
+            for page in ["Keypad", "Calls", "Messages"] where i < 6 { tab(page); Thread.sleep(forTimeInterval: 0.7); shot("5\(i)-\(name)-\(page)") }
         }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))
     }

@@ -216,7 +216,7 @@ struct ContactSheet: View {
     var body: some View {
         NavigationStack {
             ContactCard(bridge: bridge, sim: sim, entry: entry, inSheet: true, inConversation: inConversation)
-        }.tint(ArcRingPalette.textOnPage).preferredColorScheme(.light)
+        }.tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
     }
 }
 
@@ -411,7 +411,7 @@ struct ContactEditor: View {
         }
         .padding(.horizontal, 24).padding(.top, 8)
         .background(ArcBackground())
-        .tint(ArcRingPalette.textOnPage).preferredColorScheme(.light)
+        .tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
         .onAppear { focus = 0 }
         .interactiveDismissDisabled(saving)
     }

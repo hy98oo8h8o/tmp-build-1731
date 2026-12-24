@@ -7,6 +7,9 @@ struct SettingsView: View {
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var sounds = ArcSounds.shared
     @ObservedObject private var language = ArcLanguage.shared
+    @ObservedObject private var looks = ArcLooks.shared
+    @AppStorage("arcRingTextSize") private var textSize = 17.0
+    @State private var showLooks = false
     @AppStorage(TextPreview.key) private var previewLength = 60
     @State private var problem: String?
 
@@ -36,7 +39,25 @@ struct SettingsView: View {
                             Button(L("Look around with a sample phone")) { problem = bridge.startSample() }
                         }
                     }
+                    Section {
+                        Button { showLooks = true } label: {
+                            HStack(spacing: 14) {
+                                HStack(spacing: 0) {
+                                    looks.look.gradient(looks.look.page); looks.look.gradient(looks.look.glass); Color(hex: looks.look.line)
+                                }
+                                .frame(width: 54, height: 38).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(ArcRingPalette.hairlineOnPage, lineWidth: 0.7))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(L("Look")).font(.arc(.headline, .medium)).foregroundStyle(ArcRingPalette.textOnPage)
+                                    Text(L(looks.look.name)).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(ArcRingPalette.secondaryOnPage)
+                            }.frame(minHeight: 48).contentShape(Rectangle())
+                        }.buttonStyle(RowStyle())
+                    }
                     Section(header: FormHeader("Handy")) {
+                        NavigationLink(L("Speed dial")) { SpeedDialPage(bridge: bridge) }
                         NavigationLink(L("Calls and texts in numbers")) { InsightsPage(bridge: bridge, sim: sim) }
                         NavigationLink(L("Latest codes")) { LatestCodesPage(bridge: bridge) }
                         NavigationLink(L("Saved texts")) { SavedTextsPage(bridge: bridge) }
@@ -51,7 +72,20 @@ struct SettingsView: View {
                         NavigationLink(L("Quick replies")) { QuickRepliesPage() }
                         NavigationLink(L("Quiet times")) { QuietPage(bridge: bridge) }
                         NavigationLink(L("Codes")) { CodesPage(bridge: bridge) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L("Size of texts in a conversation"))
+                            HStack(spacing: 12) {
+                                Text(verbatim: "A").font(.arcFixed(14))
+                                Slider(value: $textSize, in: 14...28, step: 1).accessibilityLabel(L("Size of texts in a conversation"))
+                                Text(verbatim: "A").font(.arcFixed(25))
+                            }
+                        }
                         switchRow("Sounds for sent and received texts", isOn: $sounds.messageSounds)
+                        if sounds.messageSounds {
+                            Picker(L("Sound"), selection: $sounds.style) {
+                                ForEach(ArcSounds.Style.allCases) { Text(L($0.title)).tag($0) }
+                            }.onChange(of: sounds.style) { _, _ in sounds.received() }
+                        }
                     }
                     Section(header: FormHeader("Calls")) {
                         switchRow("Keypad tones", isOn: $sounds.keypadTones)
@@ -96,6 +130,14 @@ struct SettingsView: View {
             .arcForm("Settings")
             .toolbar(.hidden, for: .navigationBar)
             .problemAlert($problem, bridge: bridge)
+            .navigationDestination(isPresented: $showLooks) { LooksPage() }
+            .onAppear {
+                // A new look builds every page again: come back to where it was chosen.
+                guard looks.cameFromLooks else { return }
+                looks.cameFromLooks = false
+                var still = Transaction(); still.disablesAnimations = true
+                withTransaction(still) { showLooks = true }
+            }
         }
     }
 
@@ -291,7 +333,7 @@ private struct SignalBars: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(1...5, id: \.self) { bar in
-                RoundedRectangle(cornerRadius: 1.5).fill(bar <= bars ? ArcRingPalette.textOnPage : Color(white: 0.78)).frame(width: 5, height: CGFloat(4 + bar * 3))
+                RoundedRectangle(cornerRadius: 1.5).fill(bar <= bars ? ArcRingPalette.textOnPage : ArcRingPalette.secondaryOnPage.opacity(0.35)).frame(width: 5, height: CGFloat(4 + bar * 3))
             }
         }
         .environment(\.layoutDirection, .leftToRight)

@@ -2,7 +2,7 @@ import SwiftUI
 import CoreText
 
 // ArcRing's look: one piece of polished black glass on white porcelain, and one silver line. See DESIGN-0.11.
-// The main app is locked to light and the call window to dark; the iPhone's own setting never changes either.
+// The colours come from the chosen look (ArcLook.swift). The call window is always dark; the iPhone's own setting changes nothing.
 
 // MARK: - Words
 
@@ -35,27 +35,30 @@ extension View {
 /// Every colour says what it goes ON. Lowest contrast on any surface where it is used: text 4.5, icons 3.
 enum ArcRingPalette {
     // on the white page
-    static let textOnPage = Color(white: 0.06)
-    static let secondaryOnPage = Color(white: 0.38)
-    static let redOnPage = Color(red: 0.827, green: 0.078, blue: 0.122)     // #d3141f
-    static let greenOnPage = Color(red: 0.04, green: 0.42, blue: 0.20)
-    static let hairlineOnPage = Color.black.opacity(0.13)
-    static let bubbleOnPage = Color(white: 0.91)                            // the other person's texts, with textOnPage
+    static var textOnPage: Color { Color(hex: ArcLook.now.ink) }
+    static var secondaryOnPage: Color { Color(hex: ArcLook.now.second) }
+    static var redOnPage: Color { Color(hex: ArcLook.now.red) }
+    static var greenOnPage: Color { Color(hex: ArcLook.now.green) }
+    static var hairlineOnPage: Color { textOnPage.opacity(ArcLook.now.dark ? 0.17 : 0.13) }
+    static var bubbleOnPage: Color { Color(hex: ArcLook.now.bubble) }
+    static var accent: Color { Color(hex: ArcLook.now.accent) }              // buttons in words, chosen filters, big numbers
+    static var mine: LinearGradient { ArcLook.now.gradient(ArcLook.now.mine) } // H's own texts, with mineInk
+    static var mineInk: Color { ArcLook.now.mineInk }
 
     // on the black glass
     static let textOnGlass = Color(white: 0.97)
-    static let secondaryOnGlass = Color(white: 0.72)
+    static var secondaryOnGlass: Color { Color(hex: ArcLook.now.glassSecond) }
     static let redOnGlass = Color(red: 1.0, green: 0.42, blue: 0.42)
     static let greenOnGlass = Color(red: 0.20, green: 0.80, blue: 0.42)
-    static let silver = Color(white: 0.86)
+    static var silver: Color { Color(hex: ArcLook.now.line) }
     static let groove = Color.white.opacity(0.13)
-    static let raised = Color(white: 0.20)                                  // buttons on the call screen
-    static let glass = LinearGradient(colors: [Color(white: 0.13), Color(white: 0.055)], startPoint: .top, endPoint: .bottom)
+    static var raised: Color { Color(hex: ArcLook.now.raised) }
+    static var glass: LinearGradient { ArcLook.now.gradient(ArcLook.now.glass) }
 
     // fills, each with the only colour that goes on it
     static let greenFill = greenOnGlass
     static let textOnGreen = Color(white: 0.03)
-    static let redFill = redOnPage
+    static let redFill = Color(hex: 0xD3141F)
     static let textOnRed = Color.white
     static let silverFill = Color(white: 0.92)
     static let silverFillOff = Color(white: 0.65)
@@ -70,7 +73,7 @@ enum ArcSurface {
     var green: Color { self == .page ? ArcRingPalette.greenOnPage : ArcRingPalette.greenOnGlass }
     var red: Color { self == .page ? ArcRingPalette.redOnPage : ArcRingPalette.redOnGlass }
     var hairline: Color { self == .page ? ArcRingPalette.hairlineOnPage : ArcRingPalette.groove }
-    var scheme: ColorScheme { self == .page ? .light : .dark }
+    var scheme: ColorScheme { self == .page ? ArcLook.now.scheme : .dark }
 }
 
 /// White porcelain, or the black glass.
@@ -79,7 +82,7 @@ struct ArcBackground: View {
     var body: some View {
         Group {
             if surface == .page {
-                LinearGradient(colors: [.white, Color(white: 0.965)], startPoint: .top, endPoint: .bottom)
+                ArcLook.now.gradient(ArcLook.now.page)
             } else {
                 ArcRingPalette.glass
             }
@@ -119,7 +122,7 @@ enum ArcFont {
 
     /// Titles of system navigation bars.
     @MainActor static func dressNavigationBars() {
-        let ink = UIColor(white: 0.06, alpha: 1)
+        let ink = UIColor(ArcRingPalette.textOnPage)
         let bar = UINavigationBar.appearance()
         if let small = UIFont(name: name(.semibold), size: 17) { bar.titleTextAttributes = [.font: small, .foregroundColor: ink] }
         if let large = UIFont(name: name(.semibold), size: 34) { bar.largeTitleTextAttributes = [.font: large, .foregroundColor: ink] }
@@ -134,6 +137,8 @@ extension Font {
     static func arcBig(_ size: CGFloat, _ weight: ArcFont.Weight = .light) -> Font {
         .custom(ArcFont.name(weight), size: size, relativeTo: .largeTitle)
     }
+    /// Texts in a conversation, in the size H chose.
+    static func arcText(_ size: Double) -> Font { .custom(ArcFont.name(.regular), size: size, relativeTo: .body) }
     /// For the fixed-height parts of the glass (tabs, key letters).
     static func arcFixed(_ size: CGFloat, _ weight: ArcFont.Weight = .medium) -> Font { .custom(ArcFont.name(weight), fixedSize: size) }
 }
@@ -235,12 +240,13 @@ struct GlassButtonLabel: View {
     }
 }
 
-/// Photo, or initials on a black or silver tile. The shade comes from the name, so each person keeps the same one.
+/// Photo, or initials on a coloured tile (or black and silver, if H prefers). The shade comes from the name, so each person keeps the same one.
 struct PersonTile: View {
     let name: String
     var number = ""
     var size: CGFloat = 46
     @ObservedObject private var photos = ContactPhotos.shared
+    @ObservedObject private var looks = ArcLooks.shared
 
     private static let tiles: [(top: Color, bottom: Color, ink: Color)] = [
         (Color(white: 0.20), Color(white: 0.07), ArcRingPalette.textOnGlass),
@@ -249,6 +255,11 @@ struct PersonTile: View {
         (Color(white: 0.86), Color(white: 0.74), ArcRingPalette.textOnSilver),
     ]
 
+    private static let colours: [(top: Color, bottom: Color, ink: Color)] = [
+        (0x9E1B2B, 0x650E1A), (0x1B4E8C, 0x0E2C55), (0x1F6B4A, 0x0F3F2B), (0x8A5A14, 0x553507), (0x5B3A8E, 0x361F5A),
+        (0x0F6A78, 0x073E48), (0xA0431A, 0x66270B), (0x8C2A63, 0x57153B), (0x4A5563, 0x2A313B), (0x5F6B1C, 0x394110),
+    ].map { (Color(hex: $0.0), Color(hex: $0.1), .white) }
+
     private var initials: String {
         name.split(separator: " ").prefix(2).compactMap { $0.first }.filter { $0.isLetter }
             .map { String($0).uppercased() }.joined(separator: "\u{200C}")          // keeps two Persian letters apart
@@ -256,7 +267,8 @@ struct PersonTile: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        let tile = Self.tiles[name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % Self.tiles.count }]
+        let tiles = looks.colorfulPeople ? Self.colours : Self.tiles
+        let tile = tiles[name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF } % tiles.count]
         Group {
             if !number.isEmpty, let photo = photos.photo(number) {
                 Image(uiImage: photo).resizable().scaledToFill()

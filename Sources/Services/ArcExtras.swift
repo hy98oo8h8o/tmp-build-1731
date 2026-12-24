@@ -15,6 +15,9 @@ final class ArcExtras: ObservableObject {
     /// In the order they were added.
     @Published private(set) var favorites = ArcExtras.store.stringArray(forKey: "arcRingFavorites") ?? [] { didSet { Self.store.set(favorites, forKey: "arcRingFavorites") } }
     @Published private var notes = (ArcExtras.store.dictionary(forKey: "arcRingNotes") as? [String: String]) ?? [:] { didSet { Self.store.set(notes, forKey: "arcRingNotes") } }
+    /// Key "2"..."9" -> number.
+    @Published private(set) var speed = (ArcExtras.store.dictionary(forKey: "arcRingSpeedDial") as? [String: String]) ?? [:] { didSet { Self.store.set(speed, forKey: "arcRingSpeedDial") } }
+    func setSpeed(_ key: Character, _ number: String?) { speed[String(key)] = number.map { PhoneNumbers.dialable($0) } }
     /// nil = the built-in ones, in the chosen language.
     @Published private var ownReplies = ArcExtras.store.stringArray(forKey: "arcRingQuickReplies") { didSet { Self.store.set(ownReplies, forKey: "arcRingQuickReplies") } }
 

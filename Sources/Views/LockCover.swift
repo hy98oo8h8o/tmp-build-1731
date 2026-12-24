@@ -17,7 +17,7 @@ final class LockWindow {
         let host = UIHostingController(rootView: LockCover(session: session).arcSurroundings())
         let made = UIWindow(windowScene: scene)
         made.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 0.5)
-        made.overrideUserInterfaceStyle = .light
+        made.overrideUserInterfaceStyle = ArcLook.now.dark ? .dark : .light
         made.rootViewController = host
         window = made
         scene.keyWindow?.endEditing(true)
@@ -53,7 +53,7 @@ private struct LockCover: View {
         }
         .padding(.horizontal, 28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(ArcBackground())
-        .preferredColorScheme(.light)
+        .preferredColorScheme(ArcLook.now.scheme)
         .task { await askOnce() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Task { await askOnce() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in asked = false }

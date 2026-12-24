@@ -54,7 +54,7 @@ struct CarrierSheet: View {
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(ArcBackground())
-        .tint(ArcRingPalette.textOnPage).preferredColorScheme(.light)
+        .tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
         .presentationDetents([.medium, .large])
     }
 
