@@ -8,16 +8,18 @@ struct FilterStrip<Item: Hashable>: View {
     let items: [Item]
     let title: (Item) -> String
     @Binding var chosen: Item
+    @Namespace private var line
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 22) {
                 ForEach(items, id: \.self) { item in
                     let on = item == chosen
-                    Button { chosen = item } label: {
+                    Button { if !on { Haptic.key() }; withAnimation(reduceMotion ? nil : GlassState.motion) { chosen = item } } label: {
                         Text(L(title(item))).font(.arc(.subheadline, on ? .semibold : .regular))
                             .foregroundStyle(on ? ArcRingPalette.accent : ArcRingPalette.secondaryOnPage)
                             .frame(minHeight: 44).contentShape(Rectangle())
-                            .overlay(alignment: .bottom) { if on { Rectangle().fill(ArcRingPalette.accent).frame(height: 2) } }
+                            .overlay(alignment: .bottom) { if on { Rectangle().fill(ArcRingPalette.accent).frame(height: 2).matchedGeometryEffect(id: "line", in: line) } }
                     }.buttonStyle(PressStyle()).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
@@ -75,6 +77,7 @@ struct FavoritesRow: View {
                         }.frame(width: 72).contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
+                    .scrollTransition(axis: .horizontal) { tile, phase in tile.scaleEffect(phase.isIdentity ? 1 : 0.84).opacity(phase.isIdentity ? 1 : 0.5) }
                     .accessibilityLabel(L("Call %@", name))
                     .contextMenu {
                         Button { call(number) } label: { Label(L("Call"), systemImage: "phone") }
@@ -143,7 +146,7 @@ struct SavedTextsPage: View {
         List {
             if list.isEmpty { EmptyNote(title: L("No saved texts"), text: L("Hold a text in a conversation and choose Save to keep it here.")).arcRow(line: false) }
             ForEach(list) { message in
-                NavigationLink { SavedTextPage(bridge: bridge, message: message) } label: {
+                NavigationLink { TextPage(bridge: bridge, message: message) } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(message.outgoing == true ? L("You") : bridge.shownName(message.sender)).font(.arc(.subheadline, .semibold)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1)
@@ -157,25 +160,6 @@ struct SavedTextsPage: View {
             }
         }
         .arcList().navigationTitle(L("Saved texts")).navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct SavedTextPage: View {
-    let bridge: BluetoothBridgeService
-    let message: RelayMessage
-    @ObservedObject private var extras = ArcExtras.shared
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(bridge.shownName(message.sender)).font(.arc(.title2, .semibold))
-                Text(ArcFormat.moment(message.receivedAt)).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage)
-                Text(message.body).font(.arc(.body)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                ShareLink(item: message.body) { GlassButtonLabel(title: L("Share"), icon: "square.and.arrow.up") }.buttonStyle(PressStyle()).padding(.top, 12)
-            }.foregroundStyle(ArcRingPalette.textOnPage).padding(24)
-        }
-        .background(ArcBackground())
-        .toolbar { Button { extras.toggleSaved(message) } label: { Image(systemName: extras.isSaved(message) ? "bookmark.fill" : "bookmark") }.accessibilityLabel(L(extras.isSaved(message) ? "Remove from saved" : "Save")) }
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -307,9 +291,11 @@ struct InsightsPage: View {
         List {
             FilterStrip(items: Period.allCases, title: \.rawValue, chosen: $period).arcRow()
             VStack(alignment: .leading, spacing: 2) {
-                Text(ltr(ArcFormat.duration(totals.seconds))).font(.arcBig(54)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1).minimumScaleFactor(0.5)
+                Text(ltr(ArcFormat.duration(totals.seconds))).font(.arcBig(54)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1).minimumScaleFactor(0.5).rolls(totals.seconds)
                 Text(L("talking time")).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage)
             }.padding(.vertical, 18).arcRow().accessibilityElement(children: .combine)
+            DayBars(calls: bridge.recentCalls, count: period == .week ? 7 : 14).padding(.vertical, 18).arcRow()
+            HourBars(calls: bridge.recentCalls, count: period == .week ? 7 : period == .month ? 30 : 365).padding(.vertical, 18).arcRow()
             line("Calls", totals.calls)
             line("Incoming", totals.incoming)
             line("Outgoing", totals.outgoing)

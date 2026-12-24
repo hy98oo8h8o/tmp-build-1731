@@ -20,7 +20,8 @@ struct CallDiagnosticsView: View {
                     row("Caller's level", level(stats.callerLevel))
                     row("Sound goes through", route(stats.route))
                 }
-                Section(header: FormHeader("This call so far")) {
+                Section(header: FormHeader(stats.running ? "This call so far" : "The whole last call")) {
+                    row("Longest pause in your voice", L("%@ ms (20 is right)", String(stats.longestPauseMs)))
                     row("Moments without sound", "\(stats.gaps)")
                     row("Packets lost", "\(stats.lost)")
                     row("Catch-ups", "\(stats.catchUps)")

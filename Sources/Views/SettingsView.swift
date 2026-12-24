@@ -57,11 +57,7 @@ struct SettingsView: View {
                         }.buttonStyle(RowStyle())
                     }
                     Section(header: FormHeader("Handy")) {
-                        NavigationLink(L("Speed dial")) { SpeedDialPage(bridge: bridge) }
-                        NavigationLink(L("Calls and texts in numbers")) { InsightsPage(bridge: bridge, sim: sim) }
-                        NavigationLink(L("Latest codes")) { LatestCodesPage(bridge: bridge) }
-                        NavigationLink(L("Saved texts")) { SavedTextsPage(bridge: bridge) }
-                        NavigationLink(L("Reminders")) { RemindersPage() }
+                        ForEach(HandyPage.allCases) { item in NavigationLink(L(item.rawValue)) { item.page(bridge) } }
                     }
                     Section(header: FormHeader("Texts")) {
                         Picker(L("Show of each text"), selection: $previewLength) {

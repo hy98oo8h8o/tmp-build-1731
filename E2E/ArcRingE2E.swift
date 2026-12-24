@@ -81,6 +81,42 @@ final class ArcRingE2E: XCTestCase {
         }
     }
 
+    /// With the sample phone: every page to its end, is the last thing above the bar? Then the new pages.
+    func testPages() {
+        continueAfterFailure = true
+        app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
+        app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
+        let sample = app.buttons["Look around with a sample"].firstMatch
+        if sample.waitForExistence(timeout: 8) { sample.tap() } else { tab("Settings"); app.swipeUp(velocity: .slow); press("Look around with a sample phone") }
+        Thread.sleep(forTimeInterval: 2)
+        tab("Keypad"); Thread.sleep(forTimeInterval: 1); shot("p0-keypad")
+        let bar = app.buttons.matching(NSPredicate(format: "label == %@", "Contacts")).allElementsBoundByIndex.max { $0.frame.minY < $1.frame.minY }!
+        print("E2E NOTE bar: top \(bar.frame.minY), bottom \(bar.frame.maxY), screen \(app.frame.height)")
+        check("the bar sits low", app.frame.height - bar.frame.maxY <= 24, "\(app.frame.height - bar.frame.maxY) under it")
+        func end(_ name: String) {
+            for _ in 0..<7 { app.swipeUp(velocity: .fast) }; Thread.sleep(forTimeInterval: 1)
+            let top = bar.frame.minY
+            let last = (app.staticTexts.allElementsBoundByIndex + app.buttons.allElementsBoundByIndex).filter { $0.frame.height > 0 && $0.frame.minY < top - 1 && $0.frame.minX >= 0 }.map(\.frame.maxY).max() ?? 0
+            shot("p-end-" + name); check("last row is above the bar: " + name, last <= top + 1 && last > 100, "last \(last), bar \(top)")
+        }
+        for name in ["Calls", "Contacts", "Messages", "Settings"] { tab(name); Thread.sleep(forTimeInterval: 1); shot("p-" + name); end(name) }
+        for (i, name) in ["Emergency numbers", "Calls to return", "Calls and texts in numbers", "Money texts", "Links in texts", "Save as a file"].enumerated() {
+            tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
+            for _ in 0..<8 where !(row.exists && row.frame.maxY < bar.frame.minY - 10) { app.swipeUp(velocity: .slow) }
+            check("page opens: " + name, row.exists && row.isHittable); if row.exists { row.tap() }
+            Thread.sleep(forTimeInterval: 1); shot("q\(i)-" + name); check("page has its title: " + name, app.navigationBars.staticTexts[name].firstMatch.exists); end(name)
+            if i == 0 {
+                for _ in 0..<6 { app.swipeDown(velocity: .fast) }
+                let police = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Police")).firstMatch
+                check("emergency: police is there", police.exists)
+                if police.exists { police.tap(); Thread.sleep(forTimeInterval: 1); shot("q-ask"); check("emergency: asks first", app.buttons["With the SIM phone"].exists && app.buttons["With this iPhone"].exists); if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() } }
+            }
+        }
+        tab("Keypad"); let today = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Today")).firstMatch
+        check("Today is on the keypad page", today.waitForExistence(timeout: 4)); if today.exists { today.tap(); Thread.sleep(forTimeInterval: 1); shot("r-today"); app.swipeUp(); Thread.sleep(forTimeInterval: 1); shot("r-today-2") }
+        print("E2E SUMMARY\n" + results.joined(separator: "\n"))
+    }
+
     func testCallsAndTexts() {
         continueAfterFailure = true
         app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
@@ -100,6 +136,11 @@ final class ArcRingE2E: XCTestCase {
         if field.waitForExistence(timeout: 5) { field.tap(); field.typeText("Reply 123"); shot("03-typing"); app.buttons["Send"].tap() }
         check("text out: reached the SIM phone", until(10) { self.sim("stat")["text"] as? String == "Reply 123" })
         Thread.sleep(forTimeInterval: 3); shot("04-text-sent")
+        if field.exists {
+            field.tap(); field.typeText("Later 456"); app.buttons["Send"].press(forDuration: 1.2); Thread.sleep(forTimeInterval: 1); shot("04b-later-menu"); press("In 1 hour"); Thread.sleep(forTimeInterval: 2); shot("04c-waiting")
+            check("send later: waits, not sent", sim("stat")["text"] as? String == "Reply 123" && app.buttons["Send now"].firstMatch.exists)
+            press("Send now"); check("send later: Send now sends it once", until(10) { self.sim("stat")["text"] as? String == "Later 456" })
+        }
         if app.buttons["Back"].firstMatch.exists { app.buttons["Back"].firstMatch.tap() }
 
         // 3. a call comes in and is answered with the slider
@@ -164,7 +205,7 @@ final class ArcRingE2E: XCTestCase {
             press("Back")
         }
         // 12. the new pages
-        for (i, name) in ["Calls and texts in numbers", "Speed dial", "Latest codes", "Saved texts", "Reminders", "Quick replies", "Quiet times"].enumerated() {
+        for (i, name) in ["Emergency numbers", "Calls to return", "Speed dial", "Calls and texts in numbers", "Money texts", "Latest codes", "Links in texts", "Texts to send later", "Saved texts", "Reminders", "Blocked numbers", "Save as a file", "Quick replies", "Quiet times"].enumerated() {
             tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
             for _ in 0..<8 where !(row.exists && row.frame.maxY < app.frame.height - 160) { app.swipeUp(velocity: .slow) }
             check("page opens: " + name, row.exists && row.isHittable)
@@ -173,7 +214,7 @@ final class ArcRingE2E: XCTestCase {
         }
         // 13. every look
         func openLook() { tab("Messages"); tab("Settings"); app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Look,")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1) }
-        for (i, name) in ["Midnight", "Racing Red", "Brushed Silver", "Deep Sea", "Black Cherry", "Champagne", "Porcelain"].enumerated() {
+        for (i, name) in ["Midnight", "Racing Red", "Brushed Silver", "Deep Sea", "Black Cherry", "Champagne", "Emerald Night", "Titanium", "Royal Violet", "Porcelain"].enumerated() {
             openLook()
             let swatch = app.buttons[name].firstMatch
             if swatch.exists { swatch.tap() }
@@ -184,7 +225,7 @@ final class ArcRingE2E: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             check("look is on, still on its page: " + name, app.buttons["This is your look"].firstMatch.exists)
             if i == 1 || i == 3 { sim("ring"); Thread.sleep(forTimeInterval: 3); shot("6\(i)-\(name)-ringing"); sim("end"); Thread.sleep(forTimeInterval: 4) }
-            for page in ["Keypad", "Calls", "Messages"] where i < 6 { tab(page); Thread.sleep(forTimeInterval: 0.7); shot("5\(i)-\(name)-\(page)") }
+            for page in ["Keypad", "Calls", "Messages"] where i < 9 { tab(page); Thread.sleep(forTimeInterval: 0.7); shot("5\(i)-\(name)-\(page)") }
         }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))
     }

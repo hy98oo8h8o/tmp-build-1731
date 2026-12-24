@@ -66,17 +66,17 @@ struct ContactDirectory: View {
 
     private var sections: [(letter: String, entries: [PhoneEntry])] {
         let locale = ArcLanguage.shared.locale
-        let list = bridge.searchContacts(search).sorted { $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: locale) == .orderedAscending }
-        var order: [String] = []
-        var groups: [String: [PhoneEntry]] = [:]
-        for entry in list {
-            let first = entry.name.trimmingCharacters(in: .whitespaces).first.map { String($0).folding(options: .diacriticInsensitive, locale: nil).uppercased() } ?? "#"
-            let key = first.rangeOfCharacter(from: .letters) == nil ? "#" : first
-            if groups[key] == nil { order.append(key) }
-            groups[key, default: []].append(entry)
+        var groups: [String: [(plain: String, entry: PhoneEntry)]] = [:]
+        for entry in bridge.searchContacts(search) {
+            let plain = NameLetter.plain(entry.name)
+            // Sorted by what is read: a dot or a heart before the name does not count.
+            let start = plain.firstIndex(where: \.isLetter) ?? plain.startIndex
+            groups[NameLetter.section(entry.name), default: []].append((plain: String(plain[start...]), entry: entry))
         }
-        if let index = order.firstIndex(of: "#") { order.remove(at: index); order.append("#") }      // numbers without a name go last
-        return order.map { ($0, groups[$0] ?? []) }
+        let persian = ArcLanguage.shared.isRightToLeft
+        return groups.keys.sorted { NameLetter.order($0, persianFirst: persian) < NameLetter.order($1, persianFirst: persian) }.map { letter in
+            (letter, (groups[letter] ?? []).sorted { $0.plain.compare($1.plain, options: [.caseInsensitive, .numeric], locale: locale) == .orderedAscending }.map(\.entry))
+        }
     }
 
     var body: some View {
@@ -97,6 +97,16 @@ struct ContactDirectory: View {
                             }
                             SearchField(text: $search).padding(.bottom, 8)
                             notes
+                            if search.isEmpty {
+                                NavigationLink { EmergencyPage(bridge: bridge).toolbar(.visible, for: .navigationBar) } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: "light.beacon.max").font(.system(size: 18, weight: .semibold)).foregroundStyle(ArcRingPalette.textOnRed)
+                                            .frame(width: 46, height: 46).background(ArcRingPalette.redFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        Text(L("Emergency numbers")).font(.arc(.headline, .medium)).foregroundStyle(ArcRingPalette.textOnPage)
+                                        Spacer(minLength: 0)
+                                    }.padding(.vertical, 9).contentShape(Rectangle())
+                                }.buttonStyle(RowStyle())
+                            }
                             if groups.isEmpty {
                                 EmptyNote(title: L(search.isEmpty ? "No contacts yet" : "Nothing found"),
                                           text: search.isEmpty ? L("Tap + to add someone, or allow iPhone contacts.") : L("Nobody matches “%@”.", search))
@@ -252,7 +262,7 @@ struct ContactCard: View {
                     IconButton(icon: inSheet ? "xmark" : "chevron.backward", label: inSheet ? "Done" : "Back") { dismiss() }.padding(.leading, -12)
                     Spacer()
                 }
-                PersonTile(name: name, number: entry.number, size: 92).padding(.top, 8)
+                PersonTile(name: name, number: entry.number, size: 92).padding(.top, 8).arrives()
                 Text(name).font(.arcBig(40, .semibold)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(3).minimumScaleFactor(0.5)
                     .padding(.top, 16).accessibilityAddTraits(.isHeader)
                 if dialable {
@@ -260,6 +270,9 @@ struct ContactCard: View {
                 }
                 if case let about = extras.note(entry.number), !about.isEmpty {
                     Text(about).font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage).padding(.top, 10)
+                }
+                if let place = NumberPlace.find(entry.number)?.text {
+                    Text(place).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.top, 4)
                 }
                 if let line = origin(info) {
                     Text(line).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.top, 4)
@@ -346,10 +359,25 @@ struct ContactCard: View {
         row(extras.isFavorite(entry.number) ? "Remove from favorites" : "Add to favorites") { extras.toggleFavorite(entry.number); Haptic.tap() }
         row(extras.note(entry.number).isEmpty ? "Add a note" : "Change the note") { note = extras.note(entry.number); noting = true }
         row(extras.isMuted(entry.number) ? "Unmute texts" : "Mute texts") { extras.toggleMuted(entry.number); Haptic.tap() }
+        go("You and this person in numbers") { PersonNumbersPage(bridge: bridge, entry: PhoneEntry(name: name, number: entry.number)) }
+        go("Links in texts") { LinksPage(bridge: bridge, key: PhoneEntry.threadKey(entry.number)) }
+        go("Show as QR code") { QRPage(entry: PhoneEntry(name: name, number: entry.number)) }
         row("Copy number") { UIPasteboard.general.string = entry.dialableNumber; Haptic.tap() }
         let blocked = bridge.isBlocked(entry.number)
         row(blocked ? "Unblock in ArcRing" : "Block in ArcRing", red: !blocked) { bridge.toggleBlocked(entry.number) }
         if onSIM { row(deleting ? "Deleting…" : "Delete from the SIM phone", red: true) { asksDelete = true }.disabled(deleting) }
+    }
+
+    private func go<Page: View>(_ title: String, @ViewBuilder _ page: @escaping () -> Page) -> some View {
+        NavigationLink { page().toolbar(.visible, for: .navigationBar) } label: {
+            HStack {
+                Text(L(title)).font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage)
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.forward").font(.system(size: 12, weight: .semibold)).foregroundStyle(ArcRingPalette.secondaryOnPage)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+            .overlay(alignment: .bottom) { Rectangle().fill(ArcRingPalette.hairlineOnPage).frame(height: 0.7) }
+        }.buttonStyle(RowStyle())
     }
 
     private func row(_ title: String, red: Bool = false, action: @escaping () -> Void) -> some View {

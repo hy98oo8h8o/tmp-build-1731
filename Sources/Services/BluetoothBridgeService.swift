@@ -751,7 +751,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         })
         guard !clean.isEmpty else { lastSendStatus = "Enter a phone number"; return }
         let id = UUID().uuidString
-        let call = RelayCall(id: id, callerName: displayName(number), callerNumber: PhoneNumbers.pretty(clean))
+        let call = RelayCall(id: id, callerName: displayName(number) ?? ServiceNumber.find(clean).map { L($0.name) }, callerNumber: PhoneNumbers.pretty(clean))
         let next = Live(call: call, outgoing: true, simID: nil, phase: .dialing)
         if let first = current {
             guard first.phase == .active, held == nil else { lastSendStatus = "Finish the current call first"; return }
@@ -1698,6 +1698,8 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         UserDefaults.standard.set(contactNames, forKey: "arcRingContactNames")
         refreshCallNames()
     }
+
+    var blockedList: [String] { blockedNumbers.sorted() }
 
     func isBlocked(_ number: String) -> Bool {
         let digits = PhoneEntry.digits(number)

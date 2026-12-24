@@ -250,6 +250,14 @@ struct ConversationView: View {
     @State private var deletingAll: String?
     @State private var marked: String?
     @State private var export: String?
+    @ObservedObject private var later = SendLater.shared
+    @State private var finding = false
+    @State private var find = ""
+    @State private var findPlace = 0
+    @State private var findTarget: String?
+    @State private var choosingTime = false
+    @State private var showLinks = false
+    @FocusState private var typingFind: Bool
     @ObservedObject private var extras = ArcExtras.shared
     @FocusState private var typing: Bool
 
@@ -271,14 +279,50 @@ struct ConversationView: View {
         let text = draft.wrappedValue
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         Haptic.tap()
-        problem = outbox.send(text, to: number)
+        if later.undoSeconds > 0, bridge.canSendSMS, !bridge.isSample { problem = later.add(text, to: number, at: Date().addingTimeInterval(Double(later.undoSeconds)), undo: true) }
+        else { problem = outbox.send(text, to: number) }
         if problem == nil { bridge.drafts[number] = nil }       // from here on it is a bubble with its own state
+    }
+
+    private func sendLater(at date: Date) {
+        let text = draft.wrappedValue
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        problem = later.add(text, to: number, at: date)
+        if problem == nil { bridge.drafts[number] = nil; Haptic.success() }
+    }
+
+    /// Texts with the searched words, newest first.
+    private var found: [String] {
+        let wanted = find.trimmingCharacters(in: .whitespaces)
+        return wanted.count < 2 ? [] : bridge.thread(key).reversed().filter { $0.body.localizedStandardContains(wanted) }.map(\.id)
+    }
+    private func go(_ step: Int) {
+        let list = found
+        guard !list.isEmpty else { return }
+        findPlace = ((findPlace + step) % list.count + list.count) % list.count
+        findTarget = nil
+        Task { @MainActor in findTarget = list[findPlace] }
+    }
+    private var findBar: some View {
+        let list = found
+        return HStack(spacing: 2) {
+            TextField("", text: $find, prompt: Text(L("Search in this conversation")).foregroundStyle(ArcRingPalette.secondaryOnPage)).focused($typingFind)
+                .font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage).autocorrectionDisabled().submitLabel(.search).onSubmit { go(0) }
+                .accessibilityLabel(L("Search in this conversation"))
+            if find.trimmingCharacters(in: .whitespaces).count >= 2 {
+                Text(list.isEmpty ? L("Nothing found") : L("%@ of %@", ArcFormat.count(min(findPlace, list.count - 1) + 1), ArcFormat.count(list.count))).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage).fixedSize()
+                IconButton(icon: "chevron.up", label: "Older") { go(1) }
+                IconButton(icon: "chevron.down", label: "Newer") { go(-1) }
+            }
+            IconButton(icon: "xmark", label: "Clear search") { finding = false; find = ""; findPlace = 0 }
+        }.padding(.leading, 20).padding(.trailing, 8).frame(minHeight: 48).onAppear { typingFind = true }
     }
 
     var body: some View {
         let all = bridge.thread(key)
         let items = Array(all.suffix(limit))
         let unsent = outbox.items(for: key)
+        let waiting = later.items(for: key)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 5) {
@@ -295,13 +339,15 @@ struct ConversationView: View {
                                     .padding(.top, 18).padding(.bottom, 8)
                             }
                             Bubble(text: message.body, mine: message.outgoing == true, marked: marked == message.id)
+                                .modifier(Pops(from: message.outgoing == true ? .bottomTrailing : .bottomLeading, on: Date().timeIntervalSince(message.receivedAt) < 4))
                                 .contextMenu { actions(message) }
                         }
                     }
                     ForEach(unsent) { item in
-                        UnsentBubble(item: item, retry: { problem = outbox.retry(item) }, delete: { outbox.delete(item) })
+                        UnsentBubble(item: item, retry: { problem = outbox.retry(item) }, delete: { outbox.delete(item) }).modifier(Pops(from: .bottomTrailing, on: Date().timeIntervalSince(item.date) < 4))
                     }
-                    if all.isEmpty && unsent.isEmpty {
+                    ForEach(waiting) { item in LaterBubble(item: item, bridge: bridge) { problem = $0 }.modifier(Pops(from: .bottomTrailing)) }
+                    if all.isEmpty && unsent.isEmpty && waiting.isEmpty {
                         EmptyNote(title: L("No texts yet"), text: L("Your texts with %@ appear here.", name)).padding(.top, 20)
                     }
                     Color.clear.frame(height: 6).id("bottom")
@@ -309,7 +355,7 @@ struct ConversationView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: all.count + unsent.count) { old, now in
+            .onChange(of: all.count + unsent.count + waiting.count) { old, now in
                 if now > old, marked == nil { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                 markRead()
             }
@@ -322,12 +368,16 @@ struct ConversationView: View {
             }
             .onAppear { markRead() }
             .task { await jump(proxy) }
+            .task(id: findTarget) { if let findTarget { TextJump.target = findTarget; await jump(proxy) } }
+            .onChange(of: find) { findPlace = 0; go(0) }
             .onChange(of: scenePhase) { _, phase in if phase == .active { markRead() } }
         }
         .background(ArcBackground())
         .toolbar(.hidden, for: .navigationBar)
         .edgeBack { dismiss() }
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { header; if finding { findBar } }.background(Color(hex: ArcLook.now.page[0])) }
+        .sheet(isPresented: $choosingTime) { TimeSheet { sendLater(at: $0) }.arcSurroundings() }
+        .sheet(isPresented: $showLinks) { HandySheet { LinksPage(bridge: bridge, key: key) } }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .problemAlert($problem, bridge: bridge)
         .deleteQuestion("Delete this text?", item: $deletingText, onSIM: { bridge.canDeleteOnSIMPhone([$0.id]) }) { message, both in
@@ -393,6 +443,8 @@ struct ConversationView: View {
                 Button { UIPasteboard.general.string = PhoneNumbers.dialable(number) } label: { Label(L("Copy number"), systemImage: "doc.on.doc") }
                 Button { extras.togglePinned(number) } label: { Label(L(extras.isPinned(number) ? "Unpin" : "Pin to the top"), systemImage: extras.isPinned(number) ? "pin.slash" : "pin") }
                 Button { extras.toggleMuted(number) } label: { Label(L(extras.isMuted(number) ? "Unmute" : "Mute"), systemImage: extras.isMuted(number) ? "bell" : "bell.slash") }
+                Button { finding = true } label: { Label(L("Search in this conversation"), systemImage: "magnifyingglass") }
+                Button { showLinks = true } label: { Label(L("Links in texts"), systemImage: "link") }
                 Button { export = ExportSheet.text(bridge.thread(key), name: name) } label: { Label(L("Share conversation"), systemImage: "square.and.arrow.up") }
                 Button(role: .destructive) { deletingAll = key } label: { Label(L("Delete conversation"), systemImage: "trash") }
             } label: { IconFace(icon: "ellipsis") }.accessibilityLabel(L("More"))
@@ -431,12 +483,21 @@ struct ConversationView: View {
                         Text(L("%@ texts", ArcFormat.count(parts))).font(.arc(.caption)).foregroundStyle(ArcRingPalette.secondaryOnGlass).padding(.bottom, 20)
                     }
                     if !empty {
-                        Button(action: send) {
+                        Menu {
+                            let calendar = Calendar.current, now = Date()
+                            Section(L("Send later")) {
+                                Button(L("In 1 hour")) { sendLater(at: now.addingTimeInterval(3600)) }
+                                if let evening = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now), evening > now { Button(L("This evening") + " " + ArcFormat.time(evening)) { sendLater(at: evening) } }
+                                if let next = calendar.date(byAdding: .day, value: 1, to: now), let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: next) { Button(ArcFormat.ahead(morning)) { sendLater(at: morning) } }
+                                Button(L("Choose a time…")) { choosingTime = true }
+                            }
+                        } label: {
                             Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(ArcRingPalette.textOnSilver)
                                 .frame(width: 44, height: 36)
                                 .background(ready ? ArcRingPalette.silverFill : ArcRingPalette.silverFillOff, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .frame(width: 56, height: 56).contentShape(Rectangle())
-                        }.buttonStyle(PressStyle()).accessibilityLabel(L("Send")).transition(.opacity)
+                        } primaryAction: { send() }
+                        .accessibilityLabel(L("Send")).accessibilityHint(L("Hold to send it later")).transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
                 .padding(.trailing, 10).contentShape(Rectangle()).onTapGesture { typing = true }

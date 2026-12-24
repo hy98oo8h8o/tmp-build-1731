@@ -1,0 +1,49 @@
+import Foundation
+struct PhoneEntry: Codable, Sendable { let name: String; let number: String }
+var count = 0, wrong = 0
+func check(_ name: String, _ ok: Bool) { count += 1; if !ok { wrong += 1; print("WRONG", name) } }
+// where from
+for (n, w) in [("071 0000 0000", NumberPlace.landline("Fars")), ("+98 21 0000 0000", .landline("Tehran")), ("0098 31 00000000", .landline("Isfahan")), ("0912 000 0000", .mobile("Hamrah-e Aval")),
+    ("+98 935 000 0000", .mobile("Irancell")), ("۰۹۲۱۰۰۰۰۰۰۰", .mobile("RighTel")), ("0999 000 0000", .mobile(nil)), ("+49 30 000000", .abroad("DE")), ("0090 212 0000000", .abroad("TR")), ("+971 4 0000000", .abroad("AE"))] as [(String, NumberPlace)] {
+    check("place " + n, NumberPlace.find(n) == w) }
+for n in ["110", "3000", "Bank", "", "*141#", "+1 555 0100 000", "+7 900 0000000", "0220 000 0000", "10001234"] { check("no place " + n, NumberPlace.find(n) == nil) }
+check("31 provinces", NumberPlace.allProvinces.count == 31 && Set(NumberPlace.allProvinces).count == 31)
+check("service numbers unique", Set(ServiceNumber.all.map(\.number)).count == ServiceNumber.all.count && ServiceNumber.find("۱۱۰")?.name == "Police" && ServiceNumber.find("0110") == nil && ServiceNumber.find("120") == nil)
+// money
+let money: [(String, String, MoneyText?)] = [
+    ("Bank", "برداشت:500,000-\nحساب:12345\nمانده:1,234,567\n0405-12:30", MoneyText(out: true, amount: 500_000, balance: 1_234_567, unit: .none)),
+    ("Bank", "حساب1234567\nواریز2,000,000\nمانده3,200,000", MoneyText(out: false, amount: 2_000_000, balance: 3_200_000, unit: .none)),
+    ("Bank", "واریز به حساب ۱۲۳۴\nمبلغ: ۵۰۰٬۰۰۰ ریال\nمانده: ۷۵۰٬۰۰۰ ریال", MoneyText(out: false, amount: 500_000, balance: 750_000, unit: .rial)),
+    ("Bank", "خريد با كارت 1234\nمبلغ 85000 تومان", MoneyText(out: true, amount: 85_000, balance: nil, unit: .toman)),
+    ("Bank", "+1,000,000\nمانده: 4,000,000", MoneyText(out: false, amount: 1_000_000, balance: 4_000_000, unit: .none)),
+    ("Bank", "-1,000,000\nموجودی: 4,000,000", MoneyText(out: true, amount: 1_000_000, balance: 4_000_000, unit: .none)),
+    ("Bank", "Your account was debited 1,200,000 rial. Balance: 9,000,000", MoneyText(out: true, amount: 1_200_000, balance: 9_000_000, unit: .rial)),
+    ("Bank", "برداشت 100,000 کارمزد 5,000 مانده 1,000,000", nil), ("Bank", "مانده حساب شما 1,000,000 ریال", nil), ("Shop", "خرید بالای 500,000 تومان با کارت، ۵۰٪ تخفیف", nil),
+    ("Bank", "خرید 500,000 ریال\nرمز پویا: 482917", nil), ("0912 000 0000", "برداشت 500,000 مانده 1,000,000", nil), ("Bank", "سلام", nil), ("Bank", "", nil), ("Shop", "سفارش 12345678 ارسال شد", nil)]
+for (s, b, w) in money { let r = MoneyText.read(sender: s, body: b); check("money: " + b.replacingOccurrences(of: "\n", with: " / ") + " -> \(String(describing: r))", r == w) }
+check("grouped", MoneyText.grouped(0) == "0" && MoneyText.grouped(999) == "999" && MoneyText.grouped(1000) == "1,000" && MoneyText.grouped(12_345_678) == "12,345,678")
+// letters
+for (n, l) in [("𝒜𝓁𝒾", "A"), ("ᴀʟɪ", "A"), (". اریا هنر", "ا"), ("آرش", "ا"), ("❤️ مامان", "م"), ("كاوه", "ک"), ("Émile", "E"), ("0912", "#"), ("", "#"), ("12 سارا", "س"), ("سارا", "س")] { check("letter " + n + " = " + NameLetter.section(n), NameLetter.section(n) == l) }
+check("initials", NameLetter.initials(". اریا هنر") == ["ا", "ه"] && NameLetter.initials("Sara N. Bee") == ["S", "N"] && NameLetter.initials("123").isEmpty)
+let sorted = ["#", "ی", "B", "ا", "A", "پ"].sorted { NameLetter.order($0, persianFirst: false) < NameLetter.order($1, persianFirst: false) }
+check("order", sorted == ["A", "B", "ا", "پ", "ی", "#"] && ["A", "ا", "#"].sorted { NameLetter.order($0, persianFirst: true) < NameLetter.order($1, persianFirst: true) } == ["ا", "A", "#"])
+// calls, 10,000 random lists
+var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+let now = Date(timeIntervalSince1970: 1_800_000_000); var seed: UInt64 = 7
+func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+let numbers = ["0912 000 0000", "+98 912 000 0000", "0713000000", "", "Bank", "0935 000 0000"]
+for round in 0..<10_000 {
+    let list = (0..<roll(14)).map { i -> RelayRecentCall in let missed = roll(3) == 0
+        return RelayRecentCall(id: "\(i)", name: nil, number: numbers[roll(6)], outgoing: !missed && roll(2) == 0, date: now.addingTimeInterval(-Double(roll(900_000))), seconds: nil, missed: missed) }.sorted { $0.date > $1.date }
+    let groups = CallGroup.make(list, calendar: calendar)
+    check("groups \(round)", groups.flatMap(\.calls) == list && groups.allSatisfy { g in Set(g.calls.map { PhoneNumbers.key($0.number) }).count == 1 && Set(g.calls.map { calendar.startOfDay(for: $0.date) }).count == 1 && Set(g.calls.map(\.isMissed)).count == 1 })
+    let doneAt = now.addingTimeInterval(-Double(roll(900_000))), done = roll(2) == 0 ? ["0912" + "0000000": doneAt] : [:]
+    let back = CallToReturn.open(list, done: done, since: now.addingTimeInterval(-600_000))
+    check("back \(round)", Set(back.map(\.id)).count == back.count && back.allSatisfy { item in
+        let same = list.filter { PhoneNumbers.key($0.number) == item.id }, spoken = same.filter { !$0.isMissed }.map(\.date).max() ?? .distantPast, settled = max(spoken, done[item.id] ?? .distantPast)
+        return item.times == same.filter { $0.isMissed && $0.date > settled && $0.date >= now.addingTimeInterval(-600_000) }.count && item.times > 0 && item.last > settled })
+    let days = CallDays(list, days: 7, now: now, calendar: calendar), first = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now))!
+    let used = list.filter { $0.date >= first }
+    check("days \(round)", days.days.reduce(0) { $0 + $1.calls } == used.count && days.days.reduce(0) { $0 + $1.missed } == used.filter(\.isMissed).count && days.hours.reduce(0, +) == used.count && (days.busiestHour == nil) == used.isEmpty)
+}
+print(count, "handy checks,", wrong, "wrong"); exit(wrong == 0 ? 0 : 1)

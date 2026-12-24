@@ -324,7 +324,8 @@ struct CallStatusText: View {
             }
         } else if let from = session.connectedAt {
             TimelineView(.periodic(from: from, by: 1)) { context in
-                Text(ltr(ArcFormat.duration(max(0, Int(context.date.timeIntervalSince(from))))))
+                let seconds = max(0, Int(context.date.timeIntervalSince(from)))
+                Text(ltr(ArcFormat.duration(seconds))).rolls(seconds)
             }
         } else if session.outgoing {
             Text(L(session.dialConfirmed ? "Calling…" : "Starting the call…"))

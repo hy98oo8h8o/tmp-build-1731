@@ -16,6 +16,8 @@ struct CallAudioStats: Equatable {
     /// This call so far: times the sound ran dry, packets known to be lost, big catch-ups, share of hidden gaps.
     var gaps = 0, lost = 0, catchUps = 0
     var hiddenPercent = 0.0
+    /// Longest time between two packets with your voice in this call, in ms. 20 is right; the first 2 seconds do not count.
+    var longestPauseMs = 0
     /// 0...1 peaks over the last second. micLevel 0 for long = the microphone delivers silence.
     var micLevel: Float = 0, callerLevel: Float = 0
     /// Times the microphone/speaker unit had to be restarted during this call.
@@ -59,6 +61,7 @@ final class CallAudioLink {
     private var playingStream: UInt8?
     private var resampler: CallAudioResampler?
     private var heardIn = 0, voiceIn = 0, voiceOut = 0
+    private var firstVoice = 0.0, lastVoice = 0.0, longestPause = 0.0, voiceCall = -1
     private var lastSecond = 0.0
     private var lastRendered = 0, lastMic = 0
     private var badSeconds = 0, goodSeconds = 0, restartWait = 2
@@ -176,7 +179,7 @@ final class CallAudioLink {
             guard isRunning else { return false }
             isRunning = false; call += 1
             status = "Voice link idle"
-            latest.running = false; latest.connected = false; latest.packetsIn = 0; latest.packetsOut = 0
+            latest.running = false; latest.connected = false          // the numbers of the last second stay, to look at after the call
             return true
         }
         guard wasRunning else { return }
@@ -336,6 +339,7 @@ final class CallAudioLink {
                                     answers: Int((Double(heardIn) / seconds).rounded()),
                                     delayMs: s.delayMs, reserveMs: s.reserveMs, gaps: s.gaps, lost: s.lost, catchUps: s.jumps,
                                     hiddenPercent: s.played > 0 ? 100 * Double(s.concealed) / Double(s.played) : 0,
+                                    longestPauseMs: voiceCall == call ? Int(longestPause * 1000) : 0,
                                     micLevel: s.counters.micPeak, callerLevel: s.counters.callerPeak,
                                     audioRestarts: restarts, route: routeText, lastError: problem)
         }
@@ -424,7 +428,12 @@ final class CallAudioLink {
                 link.connection.send(content: data, completion: .idempotent)
                 sent = true
             }
-            if sent { voiceOut += 1 }
+            if sent {
+                voiceOut += 1
+                let t = now, number = gate.locked { call }
+                if number != voiceCall { voiceCall = number; firstVoice = t; longestPause = 0 } else if t - firstVoice > 2 { longestPause = max(longestPause, t - lastVoice) }
+                lastVoice = t
+            }
         }
     }
 

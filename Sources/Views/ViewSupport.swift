@@ -177,6 +177,7 @@ extension View {
 extension BluetoothBridgeService {
     func shownName(_ number: String, fallback: String? = nil) -> String {
         if let name = displayName(number) ?? fallback, !name.isEmpty, name != number { return name }
+        if let service = ServiceNumber.find(number) { return L(service.name) }
         return number.isEmpty ? L("Unknown caller") : ltr(PhoneNumbers.pretty(number))
     }
 }

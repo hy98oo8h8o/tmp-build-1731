@@ -123,6 +123,7 @@ struct IncomingCallView: View {
                 } else if name != number, !call.callerNumber.isEmpty {
                     Text(number).font(.arc(.title3)).foregroundStyle(ArcRingPalette.secondaryOnGlass)
                 }
+                if !timing, !compact, let place = NumberPlace.line(call.callerNumber, bridge) { Text(place).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnGlass) }
             }
             Spacer(minLength: 0)
             if !compact, let photo = photos.photo(call.callerNumber) {
@@ -214,6 +215,11 @@ struct IncomingCallView: View {
                 ZStack(alignment: .trailing) {
                     ArcRingPalette.greenFill
                     Image(systemName: "phone.fill").font(.system(size: 27, weight: .semibold)).foregroundStyle(ArcRingPalette.textOnGreen)
+                        .keyframeAnimator(initialValue: CGFloat(0), repeating: !reduceMotion && drag == 0) { icon, x in icon.offset(x: x * way) } keyframes: { _ in
+                            LinearKeyframe(0, duration: 1.5)
+                            SpringKeyframe(12, duration: 0.22)
+                            SpringKeyframe(0, duration: 0.6)
+                        }
                         .frame(width: grip)
                 }
                 .frame(width: grip + drag)

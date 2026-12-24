@@ -30,6 +30,7 @@ struct HomeView: View {
     @State private var messagePath: [String] = []
     @State private var pendingConversation: String?
     @State private var compose = false
+    @State private var quickPage: HandyPage?
     @State private var showConnect = false
     @State private var connectLater = false
     @State private var cover = LockWindow()
@@ -58,6 +59,14 @@ struct HomeView: View {
                 }, cancel: { compose = false }).arcSurroundings()
             }
             .modifier(SimPhoneHost(sim: bridge.sim))
+            .sheet(item: $quickPage) { item in HandySheet { item.page(bridge) } }
+            .onReceive(QuickAction.shared.$wanted.receive(on: DispatchQueue.main)) { wanted in
+                guard let wanted else { return }
+                QuickAction.shared.wanted = nil
+                if wanted == QuickAction.keypad { selectedTab = ArcTab.keypad.rawValue }
+                else if wanted == QuickAction.text { compose = true }
+                else { quickPage = HandyPage(rawValue: wanted) }
+            }
             .tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
             .arcSurroundings()
     }
@@ -71,22 +80,25 @@ struct HomeView: View {
 
     private var screens: some View {
         GeometryReader { geometry in
-            ZStack {
-                ArcBackground()
+            VStack(spacing: 0) {
                 Group {
                     switch tab {
                     case .calls: CallsView(bridge: bridge, sim: bridge.sim, openMessages: openMessages)
                     case .contacts: ContactDirectory(bridge: bridge, sim: bridge.sim)
                     case .messages: MessagesListView(bridge: bridge, sim: bridge.sim, session: session, path: $messagePath, compose: $compose)
                     case .settings: SettingsView(bridge: bridge, sim: bridge.sim)
-                    case .keypad: KeypadPage(bridge: bridge, dialer: dialer) { selectedTab = ArcTab.settings.rawValue }
+                    case .keypad: KeypadPage(bridge: bridge, dialer: dialer, openSettings: { selectedTab = ArcTab.settings.rawValue }, openMessages: { messagePath = []; selectedTab = ArcTab.messages.rawValue })
                     }
-                }.id("\(language.choice)" + looks.look.id)           // a new language builds the page again
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .arrives().id("\(language.choice)" + looks.look.id + tab.rawValue)           // a new language builds the page again
+                // Under the page, not over it: the last row of every page stays free. It sits low, next to the home indicator.
+                dock(height: geometry.size.height).padding(.bottom, keyboardUp ? 0 : -min(16, max(0, geometry.safeAreaInsets.bottom - 16)))
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { dock(height: geometry.size.height) }
+            .background(ArcBackground())
             // Pages scroll away under the clock: keep it readable.
             .overlay(alignment: .top) {
-                Color.clear.frame(height: 0).background(Color(hex: looks.look.page[0]).opacity(0.96), ignoresSafeAreaEdges: .top).allowsHitTesting(false).accessibilityHidden(true)
+                Color.clear.frame(height: 0).background(Color(hex: looks.look.page[0]), ignoresSafeAreaEdges: .top).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .overlay {
@@ -106,13 +118,15 @@ struct HomeView: View {
             ArcFont.dressNavigationBars()
             session.attach(bridge)
             Outbox.shared.attach(bridge)
+            SendLater.shared.attach(bridge)
             readState.prepare(bridge.messages)
             bridge.start()
         }
         .task(id: scenePhase) {
             if scenePhase == .active { await bridge.refreshDeviceContacts(requestAccess: bridge.shouldRequestContacts) }
-            if scenePhase == .active { bridge.appBecameActive() }
+            if scenePhase == .active { bridge.appBecameActive(); if session.call == nil, !compose, quickPage == nil { looks.followPhone() } }
             if scenePhase == .background {
+                SendLater.shared.leaving()
                 bridge.appWentToBackground()
                 bridge.presentRingingCallInBackground()
             }
@@ -173,25 +187,26 @@ struct ArcTabBar: View {
     @Binding var selected: String
     var unread = 0
     @Namespace private var line
+    @State private var taps: [ArcTab: Int] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(spacing: 0) {
             ForEach(ArcTab.allCases, id: \.self) { item in
                 let on = selected == item.rawValue
-                Button { if !on { Haptic.key() }; selected = item.rawValue } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: item.icon).font(.system(size: 20, weight: on ? .semibold : .regular)).frame(height: 24)
+                Button { if !on { Haptic.key(); if !reduceMotion { taps[item, default: 0] += 1 } }; selected = item.rawValue } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: item.icon).font(.system(size: 20, weight: on ? .semibold : .regular)).frame(height: 24).symbolEffect(.bounce, value: taps[item, default: 0])
                             .overlay(alignment: .topTrailing) {
                                 if item == .messages, unread > 0 {
                                     Text(unread > 99 ? ArcFormat.count(99) + "+" : ArcFormat.count(unread)).font(.arcFixed(11, .semibold))
                                         .foregroundStyle(ArcRingPalette.textOnRed).padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-                                        .background(ArcRingPalette.redFill, in: Capsule()).fixedSize().offset(x: 13, y: -5)
+                                        .background(ArcRingPalette.redFill, in: Capsule()).fixedSize().rolls(unread).offset(x: 13, y: -5)
                                 }
                             }
                         Text(L(item.title)).font(.arcFixed(11, on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(on ? ArcRingPalette.textOnGlass : ArcRingPalette.secondaryOnGlass)
-                    .frame(maxWidth: .infinity, minHeight: 58).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
                     .overlay(alignment: .top) {
                         if on { Rectangle().fill(ArcRingPalette.silver).frame(width: 26, height: 2).matchedGeometryEffect(id: "line", in: line) }
                     }

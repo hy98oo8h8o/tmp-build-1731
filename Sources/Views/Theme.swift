@@ -262,8 +262,7 @@ struct PersonTile: View {
     ].map { (Color(hex: $0.0), Color(hex: $0.1), .white) }
 
     private var initials: String {
-        name.split(separator: " ").prefix(2).compactMap { $0.first }.filter { $0.isLetter }
-            .map { String($0).uppercased() }.joined(separator: "\u{200C}")          // keeps two Persian letters apart
+        NameLetter.initials(name).joined(separator: "\u{200C}")          // keeps two Persian letters apart
     }
 
     var body: some View {

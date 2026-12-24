@@ -9,7 +9,15 @@ final class ArcRingAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = BluetoothBridgeService.shared
+        QuickAction.offer()
         return true
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let item = options.shortcutItem { QuickAction.shared.wanted = item.type }
+        let made = UISceneConfiguration(name: nil, sessionRole: session.role)
+        made.delegateClass = ArcSceneDelegate.self          // only for the actions on the Home Screen icon
+        return made
     }
 
     /// iOS calls this when an app that is RUNNING in the background is swiped away. A frozen app gets no call;

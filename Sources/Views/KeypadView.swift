@@ -38,12 +38,17 @@ struct KeypadPage: View {
     @ObservedObject var bridge: BluetoothBridgeService
     @ObservedObject var dialer: Dialer
     let openSettings: () -> Void
+    let openMessages: () -> Void
+    @ObservedObject private var extras = ArcExtras.shared
     @State private var match: PhoneEntry?
+    @State private var page: Page?
+    private enum Page: String, Identifiable { case today, emergency; var id: String { rawValue } }
 
-    init(bridge: BluetoothBridgeService, dialer: Dialer, openSettings: @escaping () -> Void) {
+    init(bridge: BluetoothBridgeService, dialer: Dialer, openSettings: @escaping () -> Void, openMessages: @escaping () -> Void) {
         self.bridge = bridge
         self.dialer = dialer
         self.openSettings = openSettings
+        self.openMessages = openMessages
     }
 
     var body: some View {
@@ -58,7 +63,12 @@ struct KeypadPage: View {
                     }.buttonStyle(PressStyle()).accessibilityHint(L("Opens Settings"))
                 }
                 Spacer()
+                Button { page = .emergency } label: {
+                    HStack(spacing: 7) { Image(systemName: "light.beacon.max").font(.system(size: 15, weight: .semibold)); Text(L("Emergency")).font(.arc(.subheadline, .semibold)) }
+                        .foregroundStyle(ArcRingPalette.redOnPage).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).accessibilityLabel(L("Emergency numbers"))
             }.frame(minHeight: 44)
+            if dialer.number.isEmpty { ViewThatFits(in: .vertical) { glance; todayLine; Color.clear.frame(height: 0) } }
             Spacer(minLength: 0)
             number
             suggestion.frame(height: 64)
@@ -72,16 +82,48 @@ struct KeypadPage: View {
             match = PhoneEntry.digits(typed).count >= 2 && !SimFeatures.isCarrierCode(typed) ? bridge.searchContacts(typed).first : nil
         }
         .problemAlert($dialer.problem, bridge: bridge)
+        .sheet(item: $page) { choice in
+            HandySheet {
+                if choice == .emergency { EmergencyPage(bridge: bridge) }
+                else { TodayPage(bridge: bridge, sim: bridge.sim) { page = nil; openMessages() } }
+            }
+        }
         .alert(L("Send this code to your carrier?"), isPresented: Binding(get: { dialer.askCode != nil }, set: { if !$0 { dialer.askCode = nil } }), presenting: dialer.askCode) { code in
             Button(L("Send")) { dialer.problem = bridge.sim.startCarrierCode(code) }
             Button(L("Cancel"), role: .cancel) {}
         } message: { code in Text(L("The SIM phone sends %@. Some codes cost money or change your plan.", ltr(code))) }
     }
 
+    /// The free space above the keys: what is waiting. Gone as soon as a number is typed.
+    private var glance: some View {
+        let back = extras.callsToReturn(bridge.recentCalls).count, texts = bridge.unreadTexts
+        return Button { page = .today } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text(L("Today")).font(.arcBig(34, .semibold)).foregroundStyle(ArcRingPalette.textOnPage)
+                    Image(systemName: "chevron.forward").font(.system(size: 17, weight: .semibold)).foregroundStyle(ArcRingPalette.secondaryOnPage)
+                }
+                if back + texts == 0 { Text(L("All done for now")).font(.arc(.title3)).foregroundStyle(ArcRingPalette.secondaryOnPage) }
+                if back > 0 { fact(back, "Calls to return") }
+                if texts > 0 { fact(texts, "Unread texts") }
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).padding(.top, 12).arrives(2).accessibilityElement(children: .combine)
+    }
+    private var todayLine: some View {
+        Button { page = .today } label: { Text(L("Today")).font(.arc(.title3, .semibold)).foregroundStyle(ArcRingPalette.textOnPage).frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(PressStyle())
+    }
+    private func fact(_ count: Int, _ title: String) -> some View {
+        HStack(spacing: 10) {
+            Text(ArcFormat.count(count)).font(.arcFixed(20, .semibold)).foregroundStyle(ArcRingPalette.redOnPage).rolls(count)
+            Text(L(title)).font(.arc(.title3)).foregroundStyle(ArcRingPalette.textOnPage)
+        }
+    }
+
     private var number: some View {
         let empty = dialer.number.isEmpty
         return Text(empty ? " " : PhoneNumbers.pretty(dialer.number))
             .font(.arcBig(60)).foregroundStyle(ArcRingPalette.textOnPage).minimumScaleFactor(0.35).lineLimit(1)
+            .rolls(dialer.number)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading).contentShape(Rectangle())
             .environment(\.layoutDirection, .leftToRight)
             .overlay(alignment: .leading) {
@@ -152,7 +194,11 @@ struct DialKeys: View {
                 Button { adding = true } label: { side("person.badge.plus") }
                     .buttonStyle(PressStyle()).accessibilityLabel(L("Add to contacts"))
                     .disabled(PhoneEntry.digits(dialer.number).isEmpty).opacity(PhoneEntry.digits(dialer.number).isEmpty ? 0.35 : 1)
-                Button { Haptic.answer(); dialer.call(dialer.number, bridge) } label: {
+                Button {
+                    Haptic.answer()
+                    // Empty line: the last number comes back, a second tap calls it.
+                    if empty, let last = bridge.recentCalls.first(where: \.outgoing) { dialer.set(PhoneNumbers.dialable(last.number)) } else { dialer.call(dialer.number, bridge) }
+                } label: {
                     Image(systemName: "phone.fill").font(.system(size: 25, weight: .semibold)).foregroundStyle(ArcRingPalette.textOnGreen)
                         .frame(maxWidth: .infinity, minHeight: 62)
                         .background(ArcRingPalette.greenFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

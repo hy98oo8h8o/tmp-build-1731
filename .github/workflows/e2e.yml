@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   e2e:
-    strategy: { fail-fast: false, matrix: { test: [testCallsAndTexts, testAppleCallScreen, testVoiceHoles] } }
+    strategy: { fail-fast: false, matrix: { test: [testPages, testCallsAndTexts, testAppleCallScreen, testVoiceHoles] } }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -49,3 +49,4 @@ jobs:
       - run: mkdir t && cp E2E/CodeFinderTests.txt t/main.swift && cp Sources/Services/CodeFinder.swift t/ && cd t && swiftc CodeFinder.swift main.swift -o run && ./run
       - run: if [ -f Sources/Services/TextPreview.swift ]; then mkdir p && cp E2E/TextPreviewTests.txt p/main.swift && cp Sources/Services/TextPreview.swift p/ && cd p && swiftc TextPreview.swift main.swift -o run && ./run; fi
       - run: if [ -f Sources/Services/TextKinds.swift ]; then mkdir x && cp E2E/ExtrasTests.txt x/main.swift && cp Sources/Models/RelayModels.swift Sources/Services/{TextKinds,PhoneNumbers,CodeFinder}.swift x/ && cd x && swiftc *.swift -o run && ./run; fi
+      - run: if [ -f Sources/Services/HandyMath.swift ]; then mkdir h && cp E2E/HandyTests.txt h/main.swift && cp Sources/Models/RelayModels.swift Sources/Services/{HandyMath,TextKinds,PhoneNumbers,CodeFinder}.swift h/ && cd h && swiftc *.swift -o run && ./run; fi

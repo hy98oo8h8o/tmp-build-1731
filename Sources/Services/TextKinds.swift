@@ -14,7 +14,7 @@ enum TextKinds {
     }
 
     private static let money = ["مانده", "برداشت", "واریز", "موجودی", "balance", "withdraw", "deposit"]
-    private static let adWords = ["تخفیف", "جشنواره", "قرعه", "فروش ویژه", "جایزه", "رایگان", "هدیه", "پیشنهاد", "خرید کن", "حراج", "% off", "discount", "sale", "offer", "free ", "coupon", "winner"]
+    static let adWords = ["تخفیف", "جشنواره", "قرعه", "فروش ویژه", "جایزه", "رایگان", "هدیه", "پیشنهاد", "خرید کن", "حراج", "% off", "discount", "sale", "offer", "free ", "coupon", "winner"]
 
     /// "لغو11", "لغو 11", "لغو۱۱", "unsubscribe", "stop to 1234".
     private static func optOut(_ text: String) -> Bool {

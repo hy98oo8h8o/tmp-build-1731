@@ -47,6 +47,15 @@ struct ArcLook: Identifiable, Equatable {
         ArcLook(id: "champagne", name: "Champagne", words: "Ivory, espresso, soft gold", dark: false,
                 page: [0xFDFAF3, 0xF3ECDD], ink: 0x1C140B, second: 0x655845, red: 0xB8111B, green: 0x0A5A30, bubble: 0xEBE1CC, accent: 0x7D5A1C,
                 glass: [0x33261A, 0x18110A], glassSecond: 0xD0BFA6, raised: 0x4C3B2A, line: 0xE6C88C, mine: [0x33261A, 0x18110A]),
+        ArcLook(id: "emerald", name: "Emerald Night", words: "Black green, bright mint", dark: true,
+                page: [0x040A08, 0x020504], ink: 0xF1F7F4, second: 0xA3B3AC, red: 0xFF6B6B, green: 0x33CC6B, bubble: 0x18241F, accent: 0x5FD3A6,
+                glass: [0x15302A, 0x0A1A16], glassSecond: 0xB0C6BE, raised: 0x24473F, line: 0x7FE3BD, mine: [0x0B6B4E, 0x074A36]),
+        ArcLook(id: "titanium", name: "Titanium", words: "Warm graphite, brushed metal", dark: true,
+                page: [0x17161A, 0x0F0E11], ink: 0xF4F2EF, second: 0xB3AFA9, red: 0xFF7B7B, green: 0x3BD175, bubble: 0x2C2A2F, accent: 0xD8CFC2,
+                glass: [0x35323A, 0x211F24], glassSecond: 0xC9C4BD, raised: 0x47434D, line: 0xE3DACD, mine: [0x6B6259, 0x4E4740]),
+        ArcLook(id: "violet", name: "Royal Violet", words: "Soft white, deep violet", dark: false,
+                page: [0xFCFBFF, 0xF0EDF8], ink: 0x140C26, second: 0x5B5172, red: 0xC4121C, green: 0x0A6035, bubble: 0xE4DEF2, accent: 0x4B2A8C,
+                glass: [0x2C1A55, 0x150B2C], glassSecond: 0xC2B7DC, raised: 0x432C78, line: 0xCDBBFF, mine: [0x4B2A8C, 0x301861]),
     ]
 
     static let key = "arcRingLook"
@@ -78,7 +87,18 @@ final class ArcLooks: ObservableObject {
     /// Set while a new look rebuilds the pages.
     var cameFromLooks = false
 
+    /// On: the last light look by day, the last dark one at night, as the iPhone itself changes.
+    @Published var follows = UserDefaults.standard.bool(forKey: "arcRingFollowPhone") { didSet { UserDefaults.standard.set(follows, forKey: "arcRingFollowPhone"); if follows { remember(look) } } }
+    private func remember(_ look: ArcLook) { UserDefaults.standard.set(look.id, forKey: look.dark ? "arcRingNightLook" : "arcRingDayLook") }
+    func followPhone() {
+        // The screen tells what the iPhone wants; ArcRing's own windows only know the look.
+        guard follows, case let night = UIScreen.main.traitCollection.userInterfaceStyle == .dark, night != look.dark else { return }
+        use(ArcLook.find(UserDefaults.standard.string(forKey: night ? "arcRingNightLook" : "arcRingDayLook") ?? (night ? "midnight" : "porcelain")))
+        cameFromLooks = false
+    }
+
     func use(_ new: ArcLook) {
+        remember(new)
         guard new != look else { return }
         UserDefaults.standard.set(new.id, forKey: ArcLook.key)
         ArcLook.now = new
@@ -127,6 +147,10 @@ struct LooksPage: View {
 
                 Toggle(L("Colorful people"), isOn: $looks.colorfulPeople).tint(ArcRingPalette.greenOnPage)
                     .font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage).padding(.horizontal, 24).padding(.top, 30)
+
+                Toggle(L("Change with the iPhone's day and night"), isOn: $looks.follows).tint(ArcRingPalette.greenOnPage)
+                    .font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage).padding(.horizontal, 24).padding(.top, 18)
+                Text(L("Uses the light look and the dark look you chose last. It changes when you open ArcRing.")).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.horizontal, 24).padding(.top, 6)
 
                 Text(L("App icon")).font(.arc(.title3, .semibold)).foregroundStyle(ArcRingPalette.textOnPage).padding(.horizontal, 24).padding(.top, 32)
                 HStack(spacing: 14) { ForEach(ArcLooks.Icon.allCases) { choice in iconButton(choice) } }.padding(.horizontal, 24).padding(.top, 14)

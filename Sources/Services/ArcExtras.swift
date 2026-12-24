@@ -53,6 +53,14 @@ final class ArcExtras: ObservableObject {
         notes[PhoneEntry.threadKey(number)] = clean.isEmpty ? nil : clean
     }
 
+    // MARK: calls to return
+
+    /// Number key -> when H said it is settled.
+    @Published private var settled = (ArcExtras.store.dictionary(forKey: "arcRingSettledCalls") as? [String: Date]) ?? [:] { didSet { Self.store.set(settled, forKey: "arcRingSettledCalls") } }
+    /// Missed calls of the last two weeks.
+    func callsToReturn(_ calls: [RelayRecentCall]) -> [CallToReturn] { CallToReturn.open(calls, done: settled, since: Date().addingTimeInterval(-14 * 86_400)) }
+    func settle(_ item: CallToReturn) { settled[item.id] = Date() }
+
     // MARK: texts
 
     func isSaved(_ message: RelayMessage) -> Bool { saved.contains(message.id) }

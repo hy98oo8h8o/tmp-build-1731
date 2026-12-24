@@ -46,6 +46,7 @@ struct SpeedDialPage: View {
                     .swipeActions { if number != nil { Button { extras.setSpeed(key, nil) } label: { Label(L("Remove"), systemImage: "xmark") }.tint(ArcRingPalette.redFill) } }
                 }
             }.listRowBackground(Color.clear)
+            Section { NavigationLink(L("Emergency numbers")) { EmergencyPage(bridge: bridge) } }.listRowBackground(Color.clear)
         }
         .arcForm("Speed dial")
         .sheet(item: $choosing) { item in SpeedPicker(bridge: bridge, item: item) { choosing = nil } }
