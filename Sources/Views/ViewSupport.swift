@@ -1,0 +1,236 @@
+import SwiftUI
+import Combine
+
+extension PhoneEntry {
+    /// A number H typed, cleaned up for dialing; nil when the text is a name or too short to be a number.
+    static func typedNumber(_ text: String) -> String? {
+        let source = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.contains(where: \.isLetter), digits(source).count >= 3 else { return nil }
+        var result = source.hasPrefix("+") ? "+" : ""
+        for character in source {
+            if let digit = character.wholeNumberValue, (0...9).contains(digit) { result += String(digit) }
+            else if character == "*" || character == "#" { result.append(character) }
+        }
+        return result
+    }
+
+    /// One key per person: +98 912…, 0098 912… and 0912… are the same conversation. Named senders keep their name.
+    static func threadKey(_ sender: String) -> String {
+        let trimmed = sender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = national(digits(trimmed))
+        return number.isEmpty || trimmed.contains(where: \.isLetter) ? trimmed.lowercased() : number
+    }
+}
+
+extension BluetoothBridgeService {
+    /// Dials, or says why it can't. The call screen opens by itself once this works.
+    func placeCall(_ number: String) -> String? {
+        let clean = number.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !PhoneEntry.digits(clean).isEmpty, !clean.contains(where: \.isLetter) else { return "This sender has no phone number to call." }
+        guard canDial else { return "ArcRing is not connected to the SIM phone." }
+        if outgoingCallID != nil, activeCallID == nil { return "A call is already being placed." }
+        let before = outgoingCallID
+        dialOnAndroid(clean)
+        guard outgoingCallID != before else { return lastSendStatus.isEmpty ? "The SIM phone could not be reached. Try again." : lastSendStatus }
+        return nil
+    }
+}
+
+// MARK: - Connecting
+
+/// One connect attempt, shared by every Connect / tap-to-retry button, so each of them shows progress and the reason.
+@MainActor
+final class ConnectAttempt: ObservableObject {
+    static let shared = ConnectAttempt()
+    @Published private(set) var running = false
+    @Published private(set) var failure: String?
+
+    func begin(_ bridge: BluetoothBridgeService) {
+        guard !running, !bridge.isConnected else { return }
+        running = true
+        failure = nil
+        bridge.reconnect()
+        Task {
+            var left = 15.0
+            var extended = false
+            while left > 0, !bridge.isConnected {
+                try? await Task.sleep(for: .milliseconds(250))
+                left -= 0.25
+                if !extended, Self.waitsForApproval(bridge) { extended = true; left = 60 }
+            }
+            running = false
+            failure = bridge.isConnected ? nil : Self.reason(bridge)
+        }
+    }
+
+    func clearFailure() { if failure != nil { failure = nil } }
+
+    private static func waitsForApproval(_ bridge: BluetoothBridgeService) -> Bool {
+        bridge.status.localizedCaseInsensitiveContains("approval")
+    }
+
+    private static func reason(_ bridge: BluetoothBridgeService) -> String {
+        if waitsForApproval(bridge) { return "The SIM phone has not approved this iPhone. Approve it there, then try again." }
+        let base = "The SIM phone did not answer. Open ArcRing Bridge on it, with both phones on the same Wi-Fi or this one on its hotspot."
+        if let error = bridge.connectionError { return error.contains("Local Network") ? error : base + " " + error }
+        return base
+    }
+}
+
+/// "Can't do that" with a way forward, instead of a button that silently does nothing.
+private struct ProblemAlert: ViewModifier {
+    @Binding var problem: String?
+    @ObservedObject var bridge: BluetoothBridgeService
+    func body(content: Content) -> some View {
+        content.alert("Couldn't do that", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            if !bridge.isConnected { Button("Connect") { ConnectAttempt.shared.begin(bridge) } }
+            Button("OK", role: .cancel) {}
+        } message: { Text(problem ?? "") }
+    }
+}
+
+extension View {
+    func problemAlert(_ problem: Binding<String?>, bridge: BluetoothBridgeService) -> some View {
+        modifier(ProblemAlert(problem: problem, bridge: bridge))
+    }
+}
+
+struct EmptyNote: View {
+    let title: String
+    let text: String
+    let icon: String
+    var surface = ArcSurface.page
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 40)).foregroundStyle(surface.secondary).accessibilityHidden(true)
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(surface.text)
+            Text(text).font(.subheadline).foregroundStyle(surface.secondary)
+        }
+        .multilineTextAlignment(.center).padding(.horizontal, 32).frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum AppSettings {
+    @MainActor static func open() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+}
+
+// MARK: - Messages: unread and unsent
+
+/// Which received texts H has seen. Everything already on the phone at the first start counts as seen.
+@MainActor
+final class ReadState: ObservableObject {
+    static let shared = ReadState()
+    private static let key = "arcRingSeenMessages"
+    @Published private var seen = Set(UserDefaults.standard.stringArray(forKey: ReadState.key) ?? [])
+
+    func prepare(_ messages: [RelayMessage]) {
+        if UserDefaults.standard.object(forKey: Self.key) == nil { seen = Set(messages.map(\.id)); save() }
+    }
+    func isUnread(_ message: RelayMessage) -> Bool { message.outgoing != true && !seen.contains(message.id) }
+    func markRead(_ messages: [RelayMessage]) {
+        let new = messages.filter(isUnread).map(\.id)
+        guard !new.isEmpty else { return }
+        seen.formUnion(new)
+        save()
+    }
+    private func save() { UserDefaults.standard.set(Array(seen), forKey: Self.key) }
+}
+
+/// Texts on their way out. The bridge only adds a text to the thread after the SIM phone confirms it, so without
+/// this a failed text simply vanished.
+@MainActor
+final class Outbox: ObservableObject {
+    static let shared = Outbox()
+    enum State: String, Codable { case sending, failed, unconfirmed }
+    struct Item: Identifiable, Codable {
+        var id = UUID().uuidString
+        let number: String
+        let text: String
+        var date = Date()
+        var state = State.sending
+        var reason = ""
+    }
+
+    private static let key = "arcRingOutbox"
+    @Published private(set) var items: [Item] = [] { didSet { save() } }
+    private weak var bridge: BluetoothBridgeService?
+    private var known = Set<String>()
+    private var bag = Set<AnyCancellable>()
+
+    func attach(_ bridge: BluetoothBridgeService) {
+        guard self.bridge == nil else { return }
+        self.bridge = bridge
+        known = Set(bridge.messages.map(\.id))
+        if let data = UserDefaults.standard.data(forKey: Self.key), var saved = try? JSONDecoder().decode([Item].self, from: data) {
+            for index in saved.indices where saved[index].state == .sending { saved[index].state = .unconfirmed }
+            items = saved
+        }
+        bridge.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }.store(in: &bag)
+    }
+
+    func items(for key: String) -> [Item] { items.filter { PhoneEntry.threadKey($0.number) == key } }
+
+    /// Returns why it could not even start, or nil.
+    func send(_ text: String, to number: String) -> String? {
+        if let problem = blocked(number) { return problem }
+        let item = Item(number: number, text: text)
+        items.append(item)
+        start(item.id)
+        return nil
+    }
+
+    func retry(_ item: Item) -> String? {
+        if let problem = blocked(item.number) { return problem }
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return nil }
+        items[index].state = .sending
+        items[index].reason = ""
+        items[index].date = Date()
+        start(item.id)
+        return nil
+    }
+
+    func delete(_ item: Item) { items.removeAll { $0.id == item.id } }
+
+    private func blocked(_ number: String) -> String? {
+        guard let bridge, bridge.canSendSMS else { return "ArcRing is not connected to the SIM phone. The text was not sent." }
+        if PhoneEntry.digits(number).isEmpty { return "This sender can't receive replies." }
+        return bridge.isSending ? "The last text is still being sent. Try again in a moment." : nil
+    }
+
+    private func start(_ id: String) {
+        guard let bridge, let item = items.first(where: { $0.id == id }) else { return }
+        bridge.sendReply(to: item.number, text: item.text)
+        // Refused on the spot: smsProgress may still hold the result of an older text, so don't read it here.
+        if !bridge.isSending, let index = items.firstIndex(where: { $0.id == id }) {
+            items[index].state = .failed
+            items[index].reason = "The SIM phone could not be reached."
+        }
+    }
+
+    private func sync() {
+        guard let bridge else { return }
+        for message in bridge.messages where !known.contains(message.id) {
+            known.insert(message.id)
+            guard message.outgoing == true else { continue }
+            let matches = items.filter { $0.text == message.body && PhoneEntry.threadKey($0.number) == PhoneEntry.threadKey(message.sender) }
+            if let done = matches.first(where: { $0.state == .sending }) ?? matches.first { delete(done) }
+        }
+        guard !bridge.isSending, let index = items.firstIndex(where: { $0.state == .sending }) else { return }
+        let progress = bridge.smsProgress ?? ""
+        if progress.hasPrefix("Sent") {
+            items.remove(at: index)
+        } else if progress.isEmpty || progress.hasPrefix("Sending") || progress.hasPrefix("Not confirmed") {
+            items[index].state = .unconfirmed
+        } else {
+            items[index].state = .failed
+            items[index].reason = progress
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+}

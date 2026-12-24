@@ -1,8 +1,0 @@
-name: probe
-on: push
-permissions: { contents: read }
-jobs:
-  linux: { runs-on: ubuntu-latest, steps: [ { run: "uname -a" } ] }
-  mac:
-    runs-on: macos-26
-    steps: [ { run: "xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; ls /Applications | grep Xcode" } ]

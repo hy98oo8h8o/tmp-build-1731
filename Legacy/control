@@ -1,0 +1,9 @@
+Package: com.example.arcring.legacy
+Name: ArcRing Bridge
+Version: 0.7.0
+Architecture: iphoneos-arm
+Description: Turns this jailbroken iPhone 5 into the SIM phone for ArcRing: texts in and out, calls with caller number, answer/decline/hang up from the main iPhone.
+Maintainer: ArcRing
+Author: ArcRing
+Section: Applications
+Depends: firmware (>= 10.0), firmware (<< 11.0), mobilesubstrate

@@ -1,0 +1,16 @@
+#!/bin/sh
+chown root:wheel /usr/libexec/arcring-audiorestart 2>/dev/null
+chmod 4755 /usr/libexec/arcring-audiorestart 2>/dev/null
+# keeper: starts the Bridge app again when it is not running (launchd only accepts files that belong to root)
+KEEPER=/Library/LaunchDaemons/com.example.arcring.keeper.plist
+chown root:wheel $KEEPER /usr/libexec/arcring-keeper 2>/dev/null
+chmod 644 $KEEPER 2>/dev/null
+chmod 755 /usr/libexec/arcring-keeper 2>/dev/null
+launchctl unload $KEEPER 2>/dev/null
+launchctl load $KEEPER 2>/dev/null
+# this restart is on purpose: do not let the tap count it as a crash
+rm -f /var/mobile/Media/.arcring-tap-loads /var/tmp/arcring-tap-loads 2>/dev/null
+killall -9 mediaserverd 2>/dev/null
+# refresh the home screen so the new icon shows
+uicache 2>/dev/null || su mobile -c uicache 2>/dev/null || true
+exit 0
