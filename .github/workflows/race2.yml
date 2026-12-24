@@ -1,22 +1,31 @@
-name: e2e
-on:
-  push:
-    branches: [next]
-    paths: ['Sources/**', 'project.yml', 'E2E/**', '.github/workflows/e2e.yml']
+name: race
+on: { push: { branches: [race2] } }
 permissions: { contents: read }
-concurrency:
-  group: e2e-next
-  cancel-in-progress: true
+concurrency: { group: race2, cancel-in-progress: true }
 jobs:
-  e2e:
-    strategy: { fail-fast: false, matrix: { test: [testPages, testCallsAndTexts, testAppleCallScreen, testVoiceHoles] } }
-    runs-on: macos-15-intel
+  ipa:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen && xcodegen generate && xcodebuild -version
+      - name: Build
+        run: |
+          xcodebuild -project ArcRing.xcodeproj -scheme ArcRing -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > xcode.log 2>&1 || { grep -E "[0-9]: error:" xcode.log | sort -u | head -80; exit 1; }
+          APP=build/Build/Products/Release-iphoneos/ArcRing.app; test "$(lipo -archs $APP/ArcRing)" = arm64
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' $APP/Info.plist | grep -q audio
+          mkdir Payload && cp -R $APP Payload/ && zip -qry ArcRing.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: "ipa-${{ matrix.os }}", path: ArcRing.ipa, retention-days: 1 }
+  arm:
+    strategy: { fail-fast: false, matrix: { test: [testPages, testCallsAndTexts] } }
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Tools and a virtual sound card
+      - name: Tone
         run: |
-          brew install xcodegen; (brew install --cask blackhole-2ch && brew install switchaudio-osx && sudo killall coreaudiod; sleep 4; SwitchAudioSource -s "BlackHole 2ch" -t output; SwitchAudioSource -s "BlackHole 2ch" -t input; SwitchAudioSource -a) || true
           python3 - <<'P'
           import wave,struct,math
           w=wave.open('voice1k.wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
@@ -24,8 +33,9 @@ jobs:
           P
       - name: Build
         run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen; (brew install --cask blackhole-2ch && brew install switchaudio-osx && sudo killall coreaudiod; sleep 4; SwitchAudioSource -s "BlackHole 2ch" -t output; SwitchAudioSource -s "BlackHole 2ch" -t input) || true
           xcodegen generate --spec project-test.yml
-          xcodebuild build-for-testing -project ArcRing.xcodeproj -scheme E2E -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=x86_64 CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES > b.log 2>&1 || { grep error: b.log | sort -u | head -40; exit 1; }
+          xcodebuild build-for-testing -project ArcRing.xcodeproj -scheme E2E -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES > b.log 2>&1 || { grep -E "[0-9]: error:" b.log | sort -u | head -40; exit 1; }
       - name: Test
         run: |
           DEV=$(xcrun simctl list devices available | grep -E "iPhone (1[5-9]|2[0-9])" | head -1 | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b
