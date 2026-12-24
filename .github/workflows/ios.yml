@@ -1,5 +1,8 @@
 name: ios
-on: { push: { branches: [main] } }
+on:
+  push:
+    branches: [main]
+    paths: ['Sources/**', 'project.yml']
 permissions: { contents: read }
 concurrency:
   group: ios-main

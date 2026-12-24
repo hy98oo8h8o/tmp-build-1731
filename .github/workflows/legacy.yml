@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod 0755 layout/DEBIAN/*
-          make package FINALPACKAGE=1 THEOS_USE_MODULES=0 ArcRingLegacy_LDFLAGS= ArcRingAudioTap_LDFLAGS= arcring-audiorestart_LDFLAGS=
+          make package FINALPACKAGE=1 THEOS_USE_MODULES=0 ArcRingLegacy_LDFLAGS= ArcRingAudioTap_LDFLAGS= arcring-audiorestart_LDFLAGS= arcring-keeper_LDFLAGS=
           cp packages/*.deb ArcRing-iPhone5.deb
           dpkg-deb --info ArcRing-iPhone5.deb
           d="$RUNNER_TEMP/legacy"; dpkg-deb -x ArcRing-iPhone5.deb "$d"
@@ -34,6 +34,10 @@ jobs:
           test -f "$d/Library/MobileSubstrate/DynamicLibraries/ArcRingAudioTap.dylib"
           test -f "$d/Library/MobileSubstrate/DynamicLibraries/ArcRingAudioTap.plist"
           test -f "$d/usr/libexec/arcring-audiorestart"
+          test -f "$d/usr/libexec/arcring-keeper"
+          test -f "$d/Library/LaunchDaemons/com.example.arcring.keeper.plist"
+          ldid -e "$d/usr/libexec/arcring-keeper" | grep -q launchapplications
+          dpkg-deb -c ArcRing-iPhone5.deb
           ldid -e "$app/ArcRingLegacy" | grep -q callservicesd
       - uses: actions/upload-artifact@v4
         with:
