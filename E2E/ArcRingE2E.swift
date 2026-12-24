@@ -103,7 +103,9 @@ final class ArcRingE2E: XCTestCase {
             }
             shot("p-end-" + name); check("last row is above the bar: " + name, last <= top + 1 && last > 100, "last \(last), bar \(top)")
         }
+        check("pages have example data", app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Today")).count > 0)
         for name in ["Calls", "Contacts", "Messages", "Settings"] { tab(name); Thread.sleep(forTimeInterval: 1); shot("p-" + name); end(name) }
+        tab("Messages"); app.swipeDown(velocity: .fast); app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap(); Thread.sleep(forTimeInterval: 1.5); shot("p-conversation"); if app.buttons["Back"].firstMatch.exists { app.buttons["Back"].firstMatch.tap() }
         for (i, name) in ["Emergency numbers", "Calls to return", "Calls and texts in numbers", "Money texts", "Links in texts", "Save as a file"].enumerated() {
             tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
             for _ in 0..<8 where !(row.exists && row.frame.maxY < bar.frame.minY - 10) { app.swipeUp(velocity: .slow) }
@@ -118,6 +120,22 @@ final class ArcRingE2E: XCTestCase {
         }
         tab("Keypad"); let today = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Today")).firstMatch
         check("Today is on the keypad page", today.waitForExistence(timeout: 4)); if today.exists { today.tap(); Thread.sleep(forTimeInterval: 1); shot("r-today"); app.swipeUp(); Thread.sleep(forTimeInterval: 1); shot("r-today-2") }
+        print("E2E SUMMARY\n" + results.joined(separator: "\n"))
+    }
+
+    /// The sample phone in Farsi with a dark look.
+    func testFarsi() {
+        continueAfterFailure = true
+        app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(fa)", "-AppleLocale", "fa_IR", "-arcRingLook", "titanium"]
+        app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
+        let sample = app.buttons["دیدن با گوشی نمونه"].firstMatch
+        check("fa: sample starts", sample.waitForExistence(timeout: 10)); if sample.exists { sample.tap() }
+        Thread.sleep(forTimeInterval: 2); shot("fa-keypad")
+        func at(_ x: Double, _ y: Double) { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap(); Thread.sleep(forTimeInterval: 1.5) }
+        for (i, x) in [0.9, 0.7, 0.3, 0.1].enumerated() { at(x, 0.945); shot("fa-tab\(i)"); if i == 2 { at(0.5, 0.32); shot("fa-conversation"); app.swipeRight(velocity: .fast); at(0.1, 0.12) } }
+        let row = app.buttons["شماره‌های اضطراری"].firstMatch
+        check("fa: emergency row", row.exists); if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("fa-emergency") }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))
     }
 
