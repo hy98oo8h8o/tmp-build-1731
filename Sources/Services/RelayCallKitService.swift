@@ -41,7 +41,8 @@ final class RelayCallKitService: NSObject, ObservableObject {
     }
 
     private func handle(_ number: String) -> CXHandle {
-        CXHandle(type: number.contains(where: \.isNumber) ? .phoneNumber : .generic, value: number)
+        // iOS wants the bare number (+ and digits) to recognise and call back the person.
+        CXHandle(type: PhoneNumbers.isNumber(number) ? .phoneNumber : .generic, value: PhoneNumbers.dialable(number))
     }
 
     // MARK: telling iOS
@@ -99,6 +100,12 @@ final class RelayCallKitService: NSObject, ObservableObject {
         guard let uuid = key(for: callID) else { return }
         callIDs.removeValue(forKey: uuid)
         provider.reportCall(with: uuid, endedAt: Date(), reason: reason)
+    }
+
+    /// The name became known after the call was shown.
+    func refresh(_ call: RelayCall) {
+        guard let uuid = key(for: call.id) else { return }
+        provider.reportCall(with: uuid, updated: update(for: call))
     }
 
     /// The same line now shows another call (Add Call, or back to the first one).

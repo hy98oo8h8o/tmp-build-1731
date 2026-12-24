@@ -566,7 +566,7 @@ struct MessagesListView: View {
             let messages = groups[key] ?? []
             let last = messages.max { $0.receivedAt < $1.receivedAt }
             guard let number = last?.sender ?? unsent[key]?.number else { return nil }
-            let name = bridge.displayName(number) ?? number
+            let name = bridge.displayName(number) ?? PhoneNumbers.pretty(number)
             if !search.isEmpty, !name.localizedCaseInsensitiveContains(search), !number.localizedCaseInsensitiveContains(search),
                !messages.contains(where: { $0.body.localizedCaseInsensitiveContains(search) }) { return nil }
             var row = Conversation(id: key, number: number, name: name, preview: last?.body ?? "", date: last?.receivedAt ?? .distantPast,
@@ -702,7 +702,7 @@ struct ConversationView: View {
     }
 
     private var key: String { PhoneEntry.threadKey(number) }
-    private var name: String { bridge.displayName(number) ?? number }
+    private var name: String { bridge.displayName(number) ?? PhoneNumbers.pretty(number) }
     private var canReply: Bool { !PhoneEntry.digits(number).isEmpty && !(number.contains(where: \.isLetter) && !number.contains("@")) }
     private var thread: [RelayMessage] {
         let wanted = self.key
@@ -911,8 +911,16 @@ struct SettingsView: View {
     @ObservedObject var bridge: BluetoothBridgeService
     @ObservedObject private var attempt = ConnectAttempt.shared
     @AppStorage("arcRingBridgeName") private var bridgeName = "SIM phone"
+    @State private var codesAddress = ""
+    @State private var codesProblem: String?
+    @FocusState private var editingCodes: Bool
 
     init(bridge: BluetoothBridgeService) { self.bridge = bridge }
+
+    private func saveCodesAddress() {
+        codesProblem = bridge.setCodesAddress(codesAddress)
+        if codesProblem == nil { codesAddress = bridge.codesAddress }
+    }
 
     private var microphone: String {
         switch AVAudioApplication.shared.recordPermission {
@@ -966,6 +974,24 @@ struct SettingsView: View {
                                 .font(.footnote).foregroundStyle(ArcRingPalette.secondaryOnPage)
                         }
                     }.tint(ArcRingPalette.greenOnPage)
+                }
+                Section(header: FormHeader("Codes")) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Fill in codes automatically (experimental)")
+                        Text("Off while empty. Forwards texts with a code to this iPhone as an iMessage, so the keyboard can offer the code. Only works if iMessage is active on the SIM phone with the SIM's own number. You can always use Copy Code in the notification.")
+                            .font(.footnote).foregroundStyle(ArcRingPalette.secondaryOnPage)
+                    }
+                    TextField("", text: $codesAddress, prompt: Text("iMessage e-mail address").foregroundStyle(ArcRingPalette.secondaryOnPage))
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.done).focused($editingCodes).onSubmit(saveCodesAddress)
+                        .onAppear { if !editingCodes { codesAddress = bridge.codesAddress } }
+                        .onChange(of: editingCodes) { _, editing in if !editing { saveCodesAddress() } }
+                        .accessibilityLabel("iMessage e-mail address of this iPhone")
+                    if let codesProblem {
+                        Text(codesProblem).font(.footnote).foregroundStyle(ArcRingPalette.redOnPage)
+                    } else if !bridge.codesStatus.isEmpty {
+                        Text(bridge.codesStatus).font(.footnote).foregroundStyle(ArcRingPalette.secondaryOnPage)
+                    }
                 }
                 Section(header: FormHeader("Permissions")) {
                     row("Microphone", microphone)

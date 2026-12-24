@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   e2e:
+    strategy: { fail-fast: false, matrix: { test: [testCallsAndTexts, testAppleCallScreen] } }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -31,11 +32,18 @@ jobs:
           APP=$(ls -d build/Build/Products/Debug-iphonesimulator/ArcRing.app); xcrun simctl install "$DEV" "$APP"; xcrun simctl privacy "$DEV" grant microphone com.example.PhoneRelay; xcrun simctl privacy "$DEV" grant contacts com.example.PhoneRelay || true
           python3 E2E/fake_sim.py > fake.out 2>&1 & sleep 2
           (while true; do afplay voice1k.wav || sleep 5; done) &
-          xcrun simctl spawn "$DEV" log stream --style compact --predicate 'process == "ArcRing" AND subsystem != "com.apple.UIKit"' > app.log 2>/dev/null &
-          set +e; TEST_RUNNER_E2E_WAV=$PWD/voice.wav xcodebuild test-without-building -project ArcRing.xcodeproj -scheme E2E -destination "id=$DEV" -derivedDataPath build -resultBundlePath r.xcresult > t.log 2>&1; code=$?
+          xcrun simctl spawn "$DEV" log stream --style compact --predicate 'process == "ArcRing" AND subsystem != "com.apple.UIKit" AND NOT subsystem BEGINSWITH "com.apple.dt" AND NOT subsystem BEGINSWITH "com.apple.coremedia"' > app.log 2>/dev/null &
+          xcrun simctl spawn "$DEV" log stream --level debug --style compact --predicate 'process == "callservicesd" OR process == "InCallService" OR (process == "SpringBoard" AND (eventMessage CONTAINS[c] "call" OR eventMessage CONTAINS[c] "InCall"))' > sys.log 2>/dev/null &
+          set +e; TEST_RUNNER_E2E_WAV=$PWD/voice.wav xcodebuild test-without-building -project ArcRing.xcodeproj -scheme E2E -destination "id=$DEV" -derivedDataPath build -only-testing:ArcRingE2E/ArcRingE2E/${{ matrix.test }} -resultBundlePath r.xcresult > t.log 2>&1; code=$?
           grep -E "^E2E|error:" t.log | sort -u; tail -5 t.log
           mkdir -p out; xcrun xcresulttool export attachments --path r.xcresult --output-path out || true
-          tail -c 3000000 app.log > out/app.log; cp fake.log fake.out t.log voice.wav out/ 2>/dev/null; cp ~/Library/Logs/DiagnosticReports/ArcRing* out/ 2>/dev/null; exit $code
+          tail -c 3000000 app.log > out/app.log; tail -c 6000000 sys.log > out/sys.log; cp fake.log fake.out t.log voice.wav out/ 2>/dev/null; cp ~/Library/Logs/DiagnosticReports/ArcRing* out/ 2>/dev/null; exit $code
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: e2e, path: out, retention-days: 1 }
+        with: { name: 'e2e-${{ matrix.test }}', path: out, retention-days: 1 }
+  codes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir t && cp E2E/CodeFinderTests.txt t/main.swift && cp Sources/Services/CodeFinder.swift t/ && cd t && swiftc CodeFinder.swift main.swift -o run && ./run

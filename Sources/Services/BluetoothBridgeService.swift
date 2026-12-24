@@ -33,7 +33,10 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     // MARK: what the screens read
 
     @Published var notificationDestination: NotificationDestination?
-    @Published var drafts: [String: String] = [:]
+    /// Unsent text per conversation. Kept on disk, so it survives a restart.
+    @Published var drafts: [String: String] = (UserDefaults.standard.dictionary(forKey: "arcRingDrafts") as? [String: String]) ?? [:] {
+        didSet { if drafts != oldValue { UserDefaults.standard.set(drafts, forKey: "arcRingDrafts") } }
+    }
     @Published private(set) var lastSendStatus = ""
     @Published private(set) var isSending = false
     @Published private(set) var commandReady = false
@@ -96,6 +99,17 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     }
     @Published private(set) var lastWake: WakeRecord? = UserDefaults.standard.data(forKey: "arcRingLastWake")
         .flatMap { try? JSONDecoder().decode(WakeRecord.self, from: $0) }
+    /// EXPERIMENTAL, off (empty) by default. This iPhone's iMessage address, to which the SIM phone forwards texts with a code.
+    /// Only works if iMessage is active there with the SIM's own number. The normal way is our notification with Copy Code.
+    @Published private(set) var codesAddress = UserDefaults.standard.string(forKey: "arcRingCodesTo") ?? ""
+    /// What the SIM phone says about that, in one sentence.
+    @Published private(set) var codesStatus = ""
+    private var codesRequest: String?
+    /// The SIM phone said "Ready", and it passes codes on right now (it doesn't during calls).
+    private var codesForwarded: Bool { !codesAddress.isEmpty && isConnected && current == nil && codesStatus.hasPrefix("Ready") }
+    /// The last code shown without sound because it should also arrive in Messages.
+    private var silentCode: (message: RelayMessage, name: String, code: String, at: TimeInterval)?
+
     /// Called for every new ringing call. Free for the screens to use.
     var receivedCall: ((RelayCall) -> Void)?
     /// Close a call on this phone even though the SIM phone never confirmed it ("Close" on the call screen).
@@ -108,7 +122,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     /// One call. `call.id` is ours and never changes; `simID` is the SIM phone's id for the same call.
     private struct Live {
         enum Phase { case ringing, answering, dialing, active }
-        let call: RelayCall
+        var call: RelayCall                      // only its name can change (contacts loaded late)
         let outgoing: Bool
         var simID: String?
         var phase: Phase
@@ -171,6 +185,14 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     private struct Attempt { let since = arcUptime(); var lastSent = arcUptime(); var count = 1 }
     private var sending: [String: Attempt] = [:] { didSet { isSending = !sending.isEmpty } }
     private let messageStore = RelayMessageStore()
+    private let textNotices = TextNotices()
+    /// Replies typed in a notification that the outbox has not accepted yet (no connection, or busy).
+    private struct QueuedReply: Codable { let sender: String; let text: String; let date: Date }
+    private var queuedReplies: [QueuedReply] = UserDefaults.standard.data(forKey: "arcRingQueuedReplies")
+        .flatMap({ try? JSONDecoder().decode([QueuedReply].self, from: $0) }) ?? [] {
+        didSet { if let data = try? JSONEncoder().encode(queuedReplies) { UserDefaults.standard.set(data, forKey: "arcRingQueuedReplies") } }
+    }
+    private var codeToCopy: String?
 
     private let wifi = WiFiLink()
     private let keeper = LinkKeeper()
@@ -196,7 +218,12 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
 
     private override init() {
         super.init()
+        #if targetEnvironment(simulator)
+        // Robot test only: the simulator has no real call screen. This branch does not exist in the app for a real iPhone.
+        if ProcessInfo.processInfo.environment["ARC_TEST_NO_CALLKIT"] != "1" { callKit = RelayCallKitService(bridge: self) }
+        #else
         callKit = RelayCallKitService(bridge: self)
+        #endif
         endedCall = { [weak self] id in
             guard let self else { return }
             if let call = self.current, call.matches(id) { self.hangUp(call); self.finish(.byUser) }
@@ -212,7 +239,9 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             pendingReplies = saved.filter { $0.value.createdAt.map { Date().timeIntervalSince($0) < 86_400 } ?? false }
         }
         if let saved = UserDefaults.standard.data(forKey: "arcRingRecentCalls") {
-            recentCalls = (try? JSONDecoder().decode([RelayRecentCall].self, from: saved)) ?? []
+            recentCalls = ((try? JSONDecoder().decode([RelayRecentCall].self, from: saved)) ?? []).map {
+                RelayRecentCall(id: $0.id, name: $0.name, number: PhoneNumbers.pretty($0.number), outgoing: $0.outgoing, date: $0.date)
+            }
         }
         central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: "com.example.Skyline.central"])
         wifi.onPayload = { [weak self] in self?.consume($0, overWiFi: true) }
@@ -246,6 +275,15 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             self?.keeper.holdAwake()                              // before returning: iOS may freeze us right after the callback
             Task { @MainActor in await self?.wake(.beacon, patience: 20) }
         }
+        // Everything a notification button needs, also when iOS started us without a screen.
+        textNotices.register()
+        ReadState.shared.prepare(messages)
+        Outbox.shared.attach(self)
+        textNotices.follow(self)
+        NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.refreshDeviceContacts() }
+        }
+        Task { @MainActor [weak self] in await self?.refreshDeviceContacts() }      // a call may come before any screen exists
         if wakeByBeacon { beacon.enable(ask: false) }             // must listen before the launch is over
         wifi.start()
         startLoop()
@@ -313,6 +351,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         keeper.ensure(force: true)
         wifi.verifyNow()
         startLoop()
+        copyWaitingCode()
     }
 
     /// Kept for the screens: every call is given to CallKit when it arrives; this repeats it if that failed.
@@ -368,6 +407,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         checkCall(now)
         checkHangUps(now)
         checkReplies(now)
+        sendQueuedReplies()
 
         if keeper.yielded, current == nil {
             let waited = now - callFinishedAt
@@ -425,6 +465,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             bluetoothApproved = true
         }
         linkChanged()
+        sendCodesAddress()
     }
 
     private func reconcile() {
@@ -622,7 +663,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
 
     private func sendDial() {
         guard let call = current, call.phase == .dialing else { return }
-        let packet = BridgePacket(type: "dial", id: call.call.id, sender: nil, body: nil, timestamp: Date(), callerName: nil, callerNumber: call.call.callerNumber)
+        let packet = BridgePacket(type: "dial", id: call.call.id, sender: nil, body: nil, timestamp: Date(), callerName: nil, callerNumber: PhoneNumbers.dialable(call.call.callerNumber))
         if send(packet) { current?.lastSent = arcUptime(); current?.attempts += 1 }
     }
 
@@ -635,7 +676,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         })
         guard !clean.isEmpty else { lastSendStatus = "Enter a phone number"; return }
         let id = UUID().uuidString
-        let call = RelayCall(id: id, callerName: displayName(number), callerNumber: clean)
+        let call = RelayCall(id: id, callerName: displayName(number), callerNumber: PhoneNumbers.pretty(clean))
         let next = Live(call: call, outgoing: true, simID: nil, phase: .dialing)
         if let first = current {
             guard first.phase == .active, held == nil else { lastSendStatus = "Finish the current call first"; return }
@@ -653,7 +694,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             }
         }
         lastSendStatus = "Requesting call on SIM phone"
-        recordCall(id: id, name: call.callerName, number: clean, outgoing: true)
+        recordCall(id: id, name: call.callerName, number: call.callerNumber, outgoing: true)
         publishCall()
     }
 
@@ -835,9 +876,9 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             if call.phase == .answering { sendAnswer() }
             return
         }
-        let call = RelayCall(id: id, callerName: displayName(number) ?? packet.callerName.flatMap { $0.isEmpty ? nil : $0 },
-                             callerNumber: number.isEmpty ? "Unknown caller" : number)
-        recordCall(id: id, name: call.callerName, number: number, outgoing: false)
+        let call = RelayCall(id: id, callerName: name(for: number, sent: packet.callerName),
+                             callerNumber: number.isEmpty ? "Unknown caller" : PhoneNumbers.pretty(number))
+        recordCall(id: id, name: call.callerName, number: PhoneNumbers.pretty(number), outgoing: false)
         if current?.phase == .ringing { finish(.remote) }         // its "ended" got lost: two calls cannot both be ringing first
         if current != nil {
             waitingCall = call
@@ -944,7 +985,9 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     func sendReply(to sender: String, text: String) {
         guard canSendSMS else { lastSendStatus = "Connect a SIM phone with SMS enabled"; return }
         let id = UUID().uuidString
-        let reply = Reply(sender: sender, text: text, createdAt: Date())
+        // The call screen hands over a number with spaces in it; the SIM phone gets it without.
+        let to = PhoneNumbers.isNumber(sender) ? existingThread(for: PhoneNumbers.dialable(sender)) : sender
+        let reply = Reply(sender: to, text: text, createdAt: Date())
         guard transmit(reply, id: id) else { smsProgress = lastSendStatus; return }
         pendingReplies[id] = reply
         sending[id] = Attempt()
@@ -1030,11 +1073,95 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             if !twins.isEmpty { id += "#" + UUID().uuidString }
             let item = RelayMessage(id: id, sender: sender, body: body, receivedAt: packet.timestamp ?? Date())
             messages = ([item] + messages).sorted { $0.receivedAt > $1.receivedAt }
-            let name = displayName(from) ?? packet.callerName.flatMap { $0.isEmpty || $0 == from ? nil : $0 }
-            notify(id: id, title: "New message from " + (name ?? "an unknown sender"), body: "", route: ["message": sender])
+            let code = CodeFinder.find(in: body)
+            let title = name(for: from, sent: packet.callerName) ?? PhoneNumbers.pretty(from)
+            // The SIM phone doesn't pass on codes older than 10 minutes.
+            let quiet = code != nil && codesForwarded && Date().timeIntervalSince(item.receivedAt) < 540
+            textNotices.show(item, name: title, code: code, quiet: quiet)
+            if quiet, let code { silentCode = (message: item, name: title, code: code, at: arcUptime()) }
             guard messageStore.save(messages) else { return }     // not on disk: do not confirm, it is sent again
         }
         if let id = packet.id { send(BridgePacket(type: "sms_received", id: id)) }
+    }
+
+    // MARK: buttons on a text's notification
+
+    /// Goes through the outbox like a text typed in the app. Until the outbox takes it, it is kept on disk.
+    fileprivate func replyFromNotification(_ text: String, to sender: String) async {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let reply = QueuedReply(sender: sender, text: text, date: Date())
+        queuedReplies.append(reply)
+        markRead(sender)
+        keeper.holdAwake()
+        if !isConnected { wifi.start(); wifi.verifyNow() }
+        startLoop()
+        let waiting = { self.queuedReplies.contains { $0.date == reply.date && $0.text == reply.text } }
+        let end = arcUptime() + 20                                // iOS gives about 30 s
+        while waiting() || isSending, arcUptime() < end {
+            sendQueuedReplies()
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        if waiting() {
+            notify(id: "reply-wait-" + sender, title: "Reply not sent yet", body: "ArcRing sends it if the SIM phone connects within 10 minutes.", route: ["message": sender])
+        }
+    }
+
+    private func sendQueuedReplies() {
+        guard let next = queuedReplies.first else { return }
+        if Date().timeIntervalSince(next.date) > 600 {            // too old to send without asking: back into the text field
+            queuedReplies.removeFirst()
+            drafts[next.sender] = [drafts[next.sender], next.text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            notify(id: "reply-wait-" + next.sender, title: "Reply not sent", body: "The SIM phone was not connected. Your text is waiting in the conversation.", route: ["message": next.sender])
+            return
+        }
+        guard canSendSMS, !isSending, Outbox.shared.send(next.text, to: next.sender) == nil else { return }
+        queuedReplies.removeFirst()
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["reply-wait-" + next.sender])
+    }
+
+    fileprivate func markRead(_ sender: String) {
+        let key = Self.numberKey(sender)
+        ReadState.shared.markRead(messages.filter { Self.numberKey($0.sender) == key })
+    }
+
+    fileprivate func copyCode(_ code: String) {
+        codeToCopy = code
+        if UIApplication.shared.applicationState == .active { copyWaitingCode() }     // otherwise in `appBecameActive`
+    }
+
+    /// Only on this iPhone, and gone after three minutes.
+    private func copyWaitingCode() {
+        guard let code = codeToCopy else { return }
+        codeToCopy = nil
+        UIPasteboard.general.setItems([["public.utf8-plain-text": code]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(180)])
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    // MARK: codes as iMessage
+
+    /// Empty switches it off. Returns what is wrong with the address, or nil.
+    func setCodesAddress(_ typed: String) -> String? {
+        // E-mail only, like the bridge: a phone number could be reached by a paid SMS, or be the SIM's own number.
+        let address = PhoneNumbers.latin(typed).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let form = "^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,180}[.][a-z]{2,24}$"
+        guard address.isEmpty || address.range(of: form, options: .regularExpression) != nil else {
+            return "Type the e-mail address where this iPhone receives iMessages."
+        }
+        guard address != codesAddress else { return nil }
+        codesAddress = address
+        UserDefaults.standard.set(address, forKey: "arcRingCodesTo")
+        sendCodesAddress()
+        return nil
+    }
+
+    private func sendCodesAddress() {
+        let id = UUID().uuidString
+        codesRequest = id
+        guard isConnected, send(BridgePacket(type: "codes_to", id: id, body: codesAddress)) else {
+            codesStatus = codesAddress.isEmpty ? "" : "Waiting for the SIM phone."
+            return
+        }
+        codesStatus = codesAddress.isEmpty ? "" : "No answer from the SIM phone yet. It may need a newer ArcRing Bridge."
     }
 
     private func existingThread(for sender: String) -> String {
@@ -1097,6 +1224,14 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         case "audio_endpoint":
             if overWiFi { lastEndpointAt = arcUptime() }
             if let body = packet.body { CallAudioLink.shared.configure(endpoint: body) }
+        case "codes_status":
+            guard let body = packet.body, !codesAddress.isEmpty, packet.id == nil || packet.id == codesRequest else { return }
+            codesStatus = body
+            // It was not passed on after all: show it again, with sound.
+            if !codesForwarded, let last = silentCode, arcUptime() - last.at < 60, ReadState.shared.isUnread(last.message) {
+                textNotices.show(last.message, name: last.name, code: last.code, quiet: false)
+                silentCode = nil
+            }
         case "wake_beacon":
             if let body = packet.body { beacon.learn(body) }
         case "incoming_call": callIncoming(packet)
@@ -1158,6 +1293,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     func renameContact(_ number: String, name: String) {
         contactNames[PhoneEntry.digits(number)] = name
         UserDefaults.standard.set(contactNames, forKey: "arcRingContactNames")
+        refreshCallNames()
     }
 
     func isBlocked(_ number: String) -> Bool {
@@ -1208,8 +1344,8 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
                 return items
             }.value
             deviceContactError = nil
-        } catch {
-            deviceContacts = []
+            refreshCallNames()
+        } catch {                                                 // e.g. phone still locked: keep what we had
             deviceContactError = error.localizedDescription
         }
     }
@@ -1234,6 +1370,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         }
         contacts = byNumber.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         if let data = try? JSONEncoder().encode(contacts) { UserDefaults.standard.set(data, forKey: "androidContacts") }
+        refreshCallNames()
     }
 
     private func nextContactPage(_ id: String) {
@@ -1246,15 +1383,39 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         let index: [String: String]
         if let nameIndex { index = nameIndex } else {
             var made: [String: String] = [:]
-            for entry in contacts + deviceContacts where !entry.name.isEmpty {
-                let key = Self.numberKey(entry.number)
-                if !key.isEmpty, made[key] == nil, Self.numberKey(entry.name) != key { made[key] = entry.name }
+            for entry in deviceContacts + contacts where !entry.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                let key = PhoneNumbers.key(entry.number)
+                if !key.isEmpty, made[key] == nil, PhoneNumbers.key(entry.name) != key { made[key] = entry.name }
             }
-            for (digits, name) in contactNames where !digits.isEmpty && !name.isEmpty { made[Self.numberKey(digits)] = name }
+            for (digits, name) in contactNames where !digits.isEmpty && !name.isEmpty { made[PhoneNumbers.key(digits)] = name }
             nameIndex = made
             index = made
         }
-        return index[Self.numberKey(sender)]
+        return index[PhoneNumbers.key(sender)]
+    }
+
+    /// Contacts first, then the name the SIM phone sent along. Nil when all there is, is the number.
+    private func name(for number: String, sent: String?) -> String? {
+        if let name = displayName(number) { return name }
+        guard let sent = sent?.trimmingCharacters(in: .whitespacesAndNewlines), !sent.isEmpty,
+              PhoneNumbers.key(sent) != PhoneNumbers.key(number) else { return nil }
+        return sent
+    }
+
+    /// Contacts arrived or changed during a call: put the name on it, here and on the lock screen.
+    private func refreshCallNames() {
+        func renamed(_ call: RelayCall?) -> RelayCall? {
+            guard var call, let name = displayName(call.callerNumber), name != call.callerName else { return nil }
+            call.callerName = name
+            return call
+        }
+        if let call = renamed(current?.call) {
+            current?.call = call
+            publishCall()
+            callKit?.refresh(call)
+        }
+        if let call = renamed(held?.call) { held?.call = call }
+        if let call = renamed(waitingCall) { waitingCall = call }
     }
 
     // MARK: Bluetooth fallback
@@ -1429,7 +1590,17 @@ extension BluetoothBridgeService: UNUserNotificationCenterDelegate {
         else if info["call"] != nil { route = .recents }
         else { route = nil }
         let reconnect = info["reconnect"] != nil
+        let action = response.actionIdentifier
+        let sender = info["message"] as? String, code = info["code"] as? String
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
         Task { @MainActor in
+            if action != UNNotificationDefaultActionIdentifier {  // a button: stay where we are
+                if action == TextNotices.reply, let sender, let typed { await self.replyFromNotification(typed, to: sender) }
+                else if action == TextNotices.read, let sender { self.markRead(sender) }
+                else if action == TextNotices.copy, let code { self.copyCode(code) }
+                completionHandler()
+                return
+            }
             if let route { self.notificationDestination = route }
             if reconnect { self.reconnectAfterStop() }
             completionHandler()
@@ -1437,6 +1608,16 @@ extension BluetoothBridgeService: UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let request = notification.request
+        if TextNotices.isText(request) {
+            let id = request.identifier, quiet = request.content.sound == nil
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))    // an open conversation marks the text as seen first
+                let seen = self.messages.first { $0.id == id }.map { !ReadState.shared.isUnread($0) } ?? false
+                completionHandler(seen ? [] : quiet ? [.banner, .list] : [.banner, .sound, .list])
+            }
+            return
+        }
         // We are alive and on screen, so "ArcRing stopped" would be wrong.
         completionHandler(notification.request.identifier == SafetyNotice.id ? [] : [.banner, .sound, .list])
     }

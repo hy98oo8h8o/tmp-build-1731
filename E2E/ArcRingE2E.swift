@@ -38,8 +38,32 @@ final class ArcRingE2E: XCTestCase {
     func number(_ s: [String: Any], _ k: String) -> Double { (s[k] as? NSNumber)?.doubleValue ?? 0 }
     func tab(_ name: String) { let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch; if b.waitForExistence(timeout: 5) { b.tap() } }
 
+    func press(_ name: String) {                                  // a missing button is a failure, not the end of the test
+        let b = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        if b.waitForExistence(timeout: 4) { b.tap() } else { check("button \(name)", false, "not on the screen") }
+    }
+
+    /// Apple's call screen: does the call keep ringing, and does Accept reach the SIM phone?
+    func testAppleCallScreen() {
+        continueAfterFailure = true
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
+        check("connects by itself", until(40) { self.sim("stat")["linked"] as? Bool == true }); Thread.sleep(forTimeInterval: 2); alerts()
+        for round in ["open", "background"] {
+            if round == "background" { XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 3) }
+            sim("ring"); var ended = -1.0; let t0 = Date()
+            while Date().timeIntervalSince(t0) < 7 { if got(sim("stat")).contains("call_action:decline") { ended = Date().timeIntervalSince(t0); break }; Thread.sleep(forTimeInterval: 0.3) }
+            shot("apple-\(round)")
+            print("E2E NOTE apple call screen, app \(round): " + (ended < 0 ? "still ringing after 7 s" : "iOS ended it after \(ended) s") + " buttons: " + board.buttons.allElementsBoundByIndex.prefix(14).map(\.label).joined(separator: ","))
+            let accept = board.buttons["Accept"].firstMatch
+            if ended < 0, accept.exists { accept.tap(); check("Apple Accept reaches the SIM phone (\(round))", until(8) { self.got(self.sim("stat")).contains("call_action:answer") }); Thread.sleep(forTimeInterval: 5); shot("apple-\(round)-answered") }
+            sim("end"); Thread.sleep(forTimeInterval: 4)
+        }
+    }
+
     func testCallsAndTexts() {
         continueAfterFailure = true
+        app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
         app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
         check("connects by itself", until(40) { self.sim("stat")["linked"] as? Bool == true })
         Thread.sleep(forTimeInterval: 3); alerts(); shot("01-connected")
@@ -71,10 +95,10 @@ final class ArcRingE2E: XCTestCase {
         check("your voice: right speed", abs(number(s, "per_second") - 16000) < 800, "\(number(s, "per_second")) a second, longest pause \(number(s, "gapmax")) s")
         check("your voice: not silent", number(s, "peak") > 300, "peak \(number(s, "peak")) of 32767")
         // 4. mute
-        app.buttons["Mute"].firstMatch.tap(); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
-        app.buttons["Mute"].firstMatch.tap()
+        press("Mute"); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
+        press("Mute")
         // 5. caller's voice: the app's own meter
-        app.buttons["More"].firstMatch.tap(); app.buttons["Back to the app"].firstMatch.tap(); Thread.sleep(forTimeInterval: 1)
+        press("More"); press("Back to the app"); Thread.sleep(forTimeInterval: 1)
         tab("Settings"); let diag = app.buttons["Call diagnostics"].firstMatch
         for _ in 0..<5 where !diag.isHittable { app.swipeUp() }
         shot("08-settings"); if diag.exists { diag.tap(); Thread.sleep(forTimeInterval: 3) }
@@ -101,7 +125,7 @@ final class ArcRingE2E: XCTestCase {
         sim("ring"); Thread.sleep(forTimeInterval: 4); shot("11-background-ring"); sim("end")
         app.activate(); Thread.sleep(forTimeInterval: 2)
         // 10. dial
-        tab("Keypad"); for k in ["5", "5", "5", "0", "1"] { app.buttons[k].firstMatch.tap() }; shot("12-keypad"); app.buttons["Call"].firstMatch.tap()
+        tab("Keypad"); for k in ["5", "5", "5", "0", "1"] { press(k) }; shot("12-keypad"); press("Call")
         check("dial reaches the SIM phone", until(10) { self.sim("stat")["dialed"] as? String == "55501" }); Thread.sleep(forTimeInterval: 8); shot("13-dialed")
         if app.buttons["End call"].firstMatch.exists { app.buttons["End call"].firstMatch.tap() }
         check("hang-up reaches the SIM phone", until(8) { self.got(self.sim("stat")).contains("call_action:hangup") })
