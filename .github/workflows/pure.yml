@@ -1,0 +1,10 @@
+name: pure
+on: { push: { branches: [main], paths: ['Pure/**', '.github/workflows/pure.yml'] } }
+permissions: { contents: read }
+jobs:
+  pure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd Pure && (swiftc CodeFinder.swift t2/main.swift -o c && ./c); a=$?; swiftc RelayModels.swift PhoneNumbers.swift HistoryMerge.swift TextIndex.swift SimContacts.swift ToneMaker.swift t1/main.swift -o t && time ./t && exit $a
