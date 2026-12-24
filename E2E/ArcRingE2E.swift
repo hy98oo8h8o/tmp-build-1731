@@ -1,0 +1,112 @@
+import XCTest
+
+final class ArcRingE2E: XCTestCase {
+    let app = XCUIApplication()
+    var results: [String] = []
+
+    @discardableResult func sim(_ line: String) -> [String: Any] {
+        let fd = socket(AF_INET, SOCK_STREAM, 0); defer { close(fd) }
+        var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = in_port_t(47600).bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let ok = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard ok == 0 else { return [:] }
+        let bytes = Array((line + "\n").utf8); _ = write(fd, bytes, bytes.count)
+        var data = Data(), buf = [UInt8](repeating: 0, count: 4096)
+        while true { let n = read(fd, &buf, buf.count); if n <= 0 { break }; data.append(contentsOf: buf[0..<n]) }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+        let line = "E2E \(ok ? "PASS" : "FAIL") \(name) \(detail)"; print(line); results.append(line)
+        if !ok { XCTFail(name + " " + detail) }
+    }
+    func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+    func until(_ seconds: Double, _ test: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat { if test() { return true }; Thread.sleep(forTimeInterval: 0.4) } while Date() < end
+        return false
+    }
+    func alerts() {
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<8 {
+            var hit = false
+            for title in ["Allow", "OK", "Allow While Using App", "Allow Full Access", "Continue"] where board.buttons[title].exists { board.buttons[title].tap(); hit = true; Thread.sleep(forTimeInterval: 1); break }
+            if !hit { Thread.sleep(forTimeInterval: 0.7); if !board.alerts.firstMatch.exists { return } }
+        }
+    }
+    func got(_ s: [String: Any]) -> [String] { s["got"] as? [String] ?? [] }
+    func number(_ s: [String: Any], _ k: String) -> Double { (s[k] as? NSNumber)?.doubleValue ?? 0 }
+    func tab(_ name: String) { let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch; if b.waitForExistence(timeout: 5) { b.tap() } }
+
+    func testCallsAndTexts() {
+        continueAfterFailure = true
+        app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
+        check("connects by itself", until(40) { self.sim("stat")["linked"] as? Bool == true })
+        Thread.sleep(forTimeInterval: 3); alerts(); shot("01-connected")
+        if app.buttons["Later"].exists { app.buttons["Later"].tap() }
+
+        // 1. a text comes in
+        sim("sms Hello from the test")
+        check("text in: saved and confirmed", until(10) { self.got(self.sim("stat")).contains("sms_received") })
+        tab("Messages"); Thread.sleep(forTimeInterval: 1); shot("02-messages")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Hello from the test")).firstMatch
+        check("text in: shown in the list", row.waitForExistence(timeout: 5)); if row.exists { row.tap() }
+        // 2. a text goes out
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND (elementType == 49 OR elementType == 52)", "Text message")).firstMatch
+        if field.waitForExistence(timeout: 5) { field.tap(); field.typeText("Reply 123"); shot("03-typing"); app.buttons["Send"].tap() }
+        check("text out: reached the SIM phone", until(10) { self.sim("stat")["text"] as? String == "Reply 123" })
+        Thread.sleep(forTimeInterval: 3); shot("04-text-sent")
+        if app.navigationBars.buttons.firstMatch.exists { app.navigationBars.buttons.firstMatch.tap() }
+
+        // 3. a call comes in and is answered with the slider
+        sim("ring"); let answer = app.descendants(matching: .any)["Answer call"].firstMatch
+        check("call in: rings", answer.waitForExistence(timeout: 12)); Thread.sleep(forTimeInterval: 1); shot("05-ringing")
+        if answer.exists {
+            answer.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).press(forDuration: 0.15, thenDragTo: answer.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+        }
+        check("call in: answer reaches the SIM phone", until(8) { self.got(self.sim("stat")).contains("call_action:answer") })
+        Thread.sleep(forTimeInterval: 2); alerts(); Thread.sleep(forTimeInterval: 12)
+        let s = sim("stat"); shot("06-in-call")
+        check("your voice: packets arrive", number(s, "voice") > 200, "packets \(number(s, "voice"))")
+        check("your voice: right speed", abs(number(s, "per_second") - 16000) < 800, "\(number(s, "per_second")) a second, longest pause \(number(s, "gapmax")) s")
+        check("your voice: not silent", number(s, "peak") > 300, "peak \(number(s, "peak")) of 32767")
+        // 4. mute
+        app.buttons["Mute"].firstMatch.tap(); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
+        app.buttons["Mute"].firstMatch.tap()
+        // 5. caller's voice: the app's own meter
+        app.buttons["More"].firstMatch.tap(); app.buttons["Back to the app"].firstMatch.tap(); Thread.sleep(forTimeInterval: 1)
+        tab("Settings"); let diag = app.buttons["Call diagnostics"].firstMatch
+        for _ in 0..<5 where !diag.isHittable { app.swipeUp() }
+        shot("08-settings"); if diag.exists { diag.tap(); Thread.sleep(forTimeInterval: 3) }
+        shot("09-diagnostics")
+        let texts = app.staticTexts.allElementsBoundByIndex.map(\.label); print("E2E DIAG " + texts.joined(separator: " | "))
+        check("caller's voice: moving both ways", texts.contains("Voice is moving in both directions."))
+        // 6. link drops in the call, and comes back
+        sim("drop"); check("link comes back during a call", until(20) { self.sim("stat")["linked"] as? Bool == true })
+        let before = number(sim("stat"), "voice"); Thread.sleep(forTimeInterval: 4)
+        check("voice goes on after the drop", number(sim("stat"), "voice") - before > 120)
+        sim("wav \(ProcessInfo.processInfo.environment["E2E_WAV"] ?? "/tmp/voice.wav")")
+        // 7. the other side hangs up
+        sim("end"); Thread.sleep(forTimeInterval: 4); shot("10-ended"); let after = number(sim("stat"), "voice"); Thread.sleep(forTimeInterval: 2)
+        check("voice stops after the call", number(sim("stat"), "voice") == after)
+
+        // 8. second call: decline
+        sim("ring"); let decline = app.buttons["Decline"].firstMatch
+        if decline.waitForExistence(timeout: 12) { decline.tap() }
+        check("decline reaches the SIM phone", until(8) { let g = self.got(self.sim("stat")); return g.contains("call_action:decline") || g.contains("call_action:hangup") })
+        Thread.sleep(forTimeInterval: 4)
+        // 9. app in the background: text and call
+        XCUIDevice.shared.press(.home); Thread.sleep(forTimeInterval: 40)
+        let held = sim("stat"); check("background 40 s: still connected", held["linked"] as? Bool == true)
+        sim("ring"); Thread.sleep(forTimeInterval: 4); shot("11-background-ring"); sim("end")
+        app.activate(); Thread.sleep(forTimeInterval: 2)
+        // 10. dial
+        tab("Keypad"); for k in ["5", "5", "5", "0", "1"] { app.buttons[k].firstMatch.tap() }; shot("12-keypad"); app.buttons["Call"].firstMatch.tap()
+        check("dial reaches the SIM phone", until(10) { self.sim("stat")["dialed"] as? String == "55501" }); Thread.sleep(forTimeInterval: 8); shot("13-dialed")
+        if app.buttons["End call"].firstMatch.exists { app.buttons["End call"].firstMatch.tap() }
+        check("hang-up reaches the SIM phone", until(8) { self.got(self.sim("stat")).contains("call_action:hangup") })
+        Thread.sleep(forTimeInterval: 3)
+        for (i, t) in ["Calls", "Contacts", "Messages"].enumerated() { tab(t); Thread.sleep(forTimeInterval: 1); shot("\(14 + i)-\(t)") }
+        print("E2E SUMMARY\n" + results.joined(separator: "\n"))
+    }
+}
