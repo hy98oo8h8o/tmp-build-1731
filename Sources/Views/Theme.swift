@@ -246,6 +246,7 @@ struct PersonTile: View {
     let name: String
     var number = ""
     var size: CGFloat = 46
+    var round = false
     @ObservedObject private var photos = ContactPhotos.shared
     @ObservedObject private var looks = ArcLooks.shared
 
@@ -261,14 +262,18 @@ struct PersonTile: View {
         (0x0F6A78, 0x073E48), (0xA0431A, 0x66270B), (0x8C2A63, 0x57153B), (0x4A5563, 0x2A313B), (0x5F6B1C, 0x394110),
     ].map { (Color(hex: $0.0), Color(hex: $0.1), .white) }
 
+    private static func place(_ name: String, _ count: Int) -> Int { name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF } % count }
+    /// The colour behind a call with this person. Black and silver people get the quiet grey of the glass.
+    @MainActor static func shade(_ name: String) -> Color { ArcLooks.shared.colorfulPeople ? colours[place(name, colours.count)].top : ArcRingPalette.raised }
+
     private var initials: String {
         NameLetter.initials(name).joined(separator: "\u{200C}")          // keeps two Persian letters apart
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size * (round ? 0.5 : 0.3), style: round ? .circular : .continuous)
         let tiles = looks.colorfulPeople ? Self.colours : Self.tiles
-        let tile = tiles[name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF } % tiles.count]
+        let tile = tiles[Self.place(name, tiles.count)]
         Group {
             if !number.isEmpty, let photo = photos.photo(number) {
                 Image(uiImage: photo).resizable().scaledToFill()

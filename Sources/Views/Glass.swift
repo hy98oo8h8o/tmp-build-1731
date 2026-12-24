@@ -163,30 +163,29 @@ struct SilverLine: View {
     }
 }
 
-// MARK: - Keys cut into the glass
+// MARK: - Keys
 
-/// Twelve keys in one sheet, divided by grooves. A key turns silver under the finger. Always left to right.
+/// Twelve glossy keys, each its own piece; in a call they are round. A key turns silver under the finger. Always left to right.
 struct KeySheet: View {
     let keyHeight: CGFloat
+    var round = false
     var longZero = false
     /// Holding 2 to 9. nil = these keys have no second meaning (during a call).
     var hold: ((Character) -> Void)?
     let press: (Character) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(["123", "456", "789", "*0#"].enumerated()), id: \.offset) { row, keys in
-                if row > 0 { Rectangle().fill(ArcRingPalette.groove).frame(height: 0.7) }
-                HStack(spacing: 0) {
-                    ForEach(Array(keys.enumerated()), id: \.offset) { column, key in
-                        if column > 0 { Rectangle().fill(ArcRingPalette.groove).frame(width: 0.7) }
+        VStack(spacing: round ? 14 : 10) {
+            ForEach(["123", "456", "789", "*0#"], id: \.self) { keys in
+                HStack(spacing: round ? 26 : 12) {
+                    ForEach(Array(keys), id: \.self) { key in
                         if key == "0", longZero { HoldKey(key: "0", height: keyHeight, spoken: "Plus", press: { press("0") }, hold: { press("+") }) }
                         else if let hold, "23456789".contains(key) {
                             HoldKey(key: key, height: keyHeight, spoken: "Speed dial", press: { press(key) }, hold: { hold(key) })
                         }
                         else {
-                            Button { press(key) } label: { Color.clear.frame(maxWidth: .infinity).frame(height: keyHeight).contentShape(Rectangle()) }
-                                .buttonStyle(KeyStyle(key: key, height: keyHeight)).accessibilityLabel(L(KeyLetters.spoken(key)))
+                            Button { press(key) } label: { Color.clear.frame(width: round ? keyHeight : nil, height: keyHeight).frame(maxWidth: round ? nil : .infinity).contentShape(Rectangle()) }
+                                .buttonStyle(KeyStyle(key: key, height: keyHeight, round: round)).accessibilityLabel(L(KeyLetters.spoken(key)))
                         }
                     }
                 }.frame(height: keyHeight)
@@ -196,31 +195,57 @@ struct KeySheet: View {
     }
 }
 
+/// A piece of polished black: lighter at the top, a thin edge of light. The keys, the card above them and the buttons beside the call button.
+struct GlossPiece: View {
+    var corner: CGFloat = 22
+    var down = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        shape.fill(down ? AnyShapeStyle(ArcRingPalette.silverFill) : AnyShapeStyle(ArcRingPalette.glass))
+            .overlay { shape.fill(LinearGradient(colors: [.white.opacity(down ? 0 : 0.13), .clear], startPoint: .top, endPoint: .center)) }
+            .overlay { shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.30), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8) }
+            .shadow(color: .black.opacity(0.20), radius: 7, y: 4)
+    }
+}
+
+/// Clear glass on the colour of the call.
+struct ClearRound: View {
+    var fill: Color?
+    var body: some View {
+        Circle().fill(fill ?? Color.white.opacity(0.15))
+            .overlay { Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.34), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8) }
+    }
+}
+
 private struct KeyFace: View {
     let key: Character
     let height: CGFloat
     let down: Bool
+    var round = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(spacing: 0) {
-            Text(String(key)).font(.arcFixed(min(36, height * 0.52), .regular))
+            Text(String(key)).font(.arcFixed(min(35, height * 0.5), .regular))
             if let letters = KeyLetters.map[key], height >= 48 {
                 Text(letters).font(.arcFixed(11, .medium)).tracking(1.5)
-                    .foregroundStyle(down ? ArcRingPalette.textOnSilver : ArcRingPalette.secondaryOnGlass)
+                    .foregroundStyle(down ? ArcRingPalette.textOnSilver : round ? ArcRingPalette.textOnGlass.opacity(0.86) : ArcRingPalette.secondaryOnGlass)
             }
         }
         .foregroundStyle(down ? ArcRingPalette.textOnSilver : ArcRingPalette.textOnGlass)
-        .frame(maxWidth: .infinity).frame(height: height)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(down ? ArcRingPalette.silverFill : Color.clear).padding(3))
+        .frame(width: round ? height : nil, height: height).frame(maxWidth: round ? nil : .infinity)
+        .background { if round { ClearRound(fill: down ? ArcRingPalette.silverFill : nil) } else { GlossPiece(down: down) } }
         .contentShape(Rectangle())
-        .animation(down ? nil : .easeOut(duration: 0.22), value: down)
+        .scaleEffect(down && !reduceMotion ? 0.93 : 1)
+        .animation(down ? .easeOut(duration: 0.05) : .spring(response: 0.32, dampingFraction: 0.55), value: down)
     }
 }
 
 private struct KeyStyle: ButtonStyle {
     let key: Character
     let height: CGFloat
+    let round: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.overlay { KeyFace(key: key, height: height, down: configuration.isPressed).allowsHitTesting(false) }
+        configuration.label.overlay { KeyFace(key: key, height: height, down: configuration.isPressed, round: round).allowsHitTesting(false) }
     }
 }
 

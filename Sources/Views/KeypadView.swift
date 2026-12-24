@@ -71,7 +71,7 @@ struct KeypadPage: View {
             if dialer.number.isEmpty { ViewThatFits(in: .vertical) { glance; todayLine; Color.clear.frame(height: 0) } }
             Spacer(minLength: 0)
             number
-            suggestion.frame(height: 64)
+            suggestion.frame(height: 68).animation(.easeOut(duration: 0.18), value: match?.number)
         }
         .padding(.horizontal, 24).padding(.bottom, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,11 +122,11 @@ struct KeypadPage: View {
     private var number: some View {
         let empty = dialer.number.isEmpty
         return Text(empty ? " " : PhoneNumbers.pretty(dialer.number))
-            .font(.arcBig(60)).foregroundStyle(ArcRingPalette.textOnPage).minimumScaleFactor(0.35).lineLimit(1)
+            .font(.arcBig(54, .regular)).foregroundStyle(ArcRingPalette.textOnPage).minimumScaleFactor(0.35).lineLimit(1)
             .rolls(dialer.number)
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: 72).contentShape(Rectangle())
             .environment(\.layoutDirection, .leftToRight)
-            .overlay(alignment: .leading) {
+            .overlay {
                 if empty { Text(L("Type a number")).font(.arc(.title3)).foregroundStyle(ArcRingPalette.secondaryOnPage).allowsHitTesting(false) }
             }
             .contextMenu {
@@ -149,26 +149,28 @@ struct KeypadPage: View {
             HStack(spacing: 12) {
                 Button { dialer.set(match.dialableNumber) } label: {
                     HStack(spacing: 12) {
-                        PersonTile(name: match.name, number: match.number, size: 42)
+                        PersonTile(name: match.name, number: match.number, size: 44, round: true)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(match.name).font(.arc(.headline, .medium)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1)
-                            Text(ltr(PhoneNumbers.pretty(match.number))).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage).lineLimit(1)
+                            Text(match.name).font(.arc(.headline, .semibold)).foregroundStyle(ArcRingPalette.textOnGlass).lineLimit(1)
+                            Text(ltr(PhoneNumbers.pretty(match.number))).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnGlass).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }.contentShape(Rectangle())
                 }.buttonStyle(RowStyle())
                 Button { dialer.call(match.dialableNumber, bridge) } label: {
-                    Image(systemName: "phone.fill").font(.system(size: 20, weight: .medium)).foregroundStyle(ArcRingPalette.greenOnPage)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                    Image(systemName: "phone.fill").font(.system(size: 18, weight: .semibold)).foregroundStyle(ArcRingPalette.textOnGreen)
+                        .frame(width: 44, height: 44).background(ArcRingPalette.greenFill, in: Circle()).contentShape(Circle())
                 }.buttonStyle(PressStyle()).accessibilityLabel(L("Call %@", match.name))
             }
+            .padding(.horizontal, 12).frame(maxHeight: .infinity).background { GlossPiece(corner: 24) }
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
         } else {
             Color.clear
         }
     }
 }
 
-/// The keys in the raised glass, with add, call and delete under them.
+/// The glossy keys on the page, with add, call and delete under them.
 struct DialKeys: View {
     @ObservedObject var bridge: BluetoothBridgeService
     @ObservedObject var dialer: Dialer
@@ -186,11 +188,11 @@ struct DialKeys: View {
 
     var body: some View {
         // The page above keeps at least 190 pt, also on a small iPhone.
-        let key = min(70, max(44, (height - 190 - 150) / 4))
+        let key = min(66, max(44, (height - 190 - 186) / 4))
         let empty = dialer.number.isEmpty
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             KeySheet(keyHeight: key, longZero: true, hold: holdKey) { dialer.type($0) }
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button { adding = true } label: { side("person.badge.plus") }
                     .buttonStyle(PressStyle()).accessibilityLabel(L("Add to contacts"))
                     .disabled(PhoneEntry.digits(dialer.number).isEmpty).opacity(PhoneEntry.digits(dialer.number).isEmpty ? 0.35 : 1)
@@ -200,8 +202,13 @@ struct DialKeys: View {
                     if empty, let last = bridge.recentCalls.first(where: \.outgoing) { dialer.set(PhoneNumbers.dialable(last.number)) } else { dialer.call(dialer.number, bridge) }
                 } label: {
                     Image(systemName: "phone.fill").font(.system(size: 25, weight: .semibold)).foregroundStyle(ArcRingPalette.textOnGreen)
-                        .frame(maxWidth: .infinity, minHeight: 62)
-                        .background(ArcRingPalette.greenFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 64)
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            shape.fill(ArcRingPalette.greenFill)
+                                .overlay { shape.fill(LinearGradient(colors: [.white.opacity(0.28), .clear], startPoint: .top, endPoint: .center)) }
+                                .shadow(color: .black.opacity(0.20), radius: 7, y: 4)
+                        }
                         .contentShape(Rectangle())
                 }.buttonStyle(PressStyle()).accessibilityLabel(L("Call"))
                 Button { if !repeated { dialer.deleteLast() } } label: { side("delete.left") }
@@ -211,7 +218,7 @@ struct DialKeys: View {
             }
             .environment(\.layoutDirection, .leftToRight)
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 14)
         .sheet(item: $choosing) { item in SpeedPicker(bridge: bridge, item: item) { choosing = nil } }
         .sheet(isPresented: $adding) {
             ContactEditor(bridge: bridge, sim: bridge.sim, mode: .new(number: dialer.number)).arcSurroundings()
@@ -226,7 +233,7 @@ struct DialKeys: View {
 
     private func side(_ icon: String) -> some View {
         Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(ArcRingPalette.textOnGlass)
-            .frame(width: 84, height: 62).contentShape(Rectangle())
+            .frame(width: 78, height: 64).background { GlossPiece(corner: 26) }.contentShape(Rectangle())
     }
 
     private func startDeleting() {

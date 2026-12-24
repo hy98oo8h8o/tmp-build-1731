@@ -1,58 +1,94 @@
 import SwiftUI
 import AVFAudio
 
-/// One part of the bar at the bottom of the call screen: Mute | End | Audio. Also the label of the Audio menu.
-struct BarPart: View {
+/// A round glass button with its word under it. Also the label of the menus.
+struct RoundCall: View {
     let title: String
     let icon: String
-    var fill: Color = .clear
+    var fill: Color?
     var ink: Color = ArcRingPalette.textOnGlass
-    var height: CGFloat = 86
+    var size: CGFloat = 80
     var body: some View {
-        VStack(spacing: 7) {
-            Image(systemName: icon).font(.system(size: 25, weight: .medium)).frame(height: 30)
-            Text(title).font(.arc(.footnote, .medium)).lineLimit(1).minimumScaleFactor(0.7)
+        VStack(spacing: 9) {
+            Image(systemName: icon).font(.system(size: size * 0.35, weight: .medium)).foregroundStyle(ink)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: size, height: size).background { ClearRound(fill: fill) }
+            Text(title).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.textOnGlass).lineLimit(1).minimumScaleFactor(0.65)
         }
-        .foregroundStyle(ink)
-        .padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: height)
-        .background(fill).contentShape(Rectangle())
+        .frame(maxWidth: .infinity).contentShape(Rectangle())
     }
 }
 
-/// The bar itself: one raised piece, its parts divided by grooves.
-struct CallBar<Content: View>: View {
-    @ViewBuilder let content: Content
+/// The colour of the person (or their photo, out of focus) over the black glass. It drifts slowly, as light does.
+struct CallBackdrop: View {
+    let name: String
+    let photo: UIImage?
+    /// Quiet when the call is over.
+    let awake: Bool
+    @State private var far = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        HStack(spacing: 0) { content }
-            .background(ArcRingPalette.raised)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-}
-
-struct BarGroove: View {
-    var body: some View { Rectangle().fill(ArcRingPalette.groove).frame(width: 0.7).frame(maxHeight: 50) }
-}
-
-/// The quiet row above the bar: an icon and a word, nothing around them.
-struct QuietLabel: View {
-    let title: String
-    let icon: String
-    var body: some View {
-        VStack(spacing: 7) {
-            Image(systemName: icon).font(.system(size: 21, weight: .regular)).frame(height: 26)
-            Text(title).font(.arc(.footnote)).lineLimit(1).minimumScaleFactor(0.7)
+        GeometryReader { screen in
+            let w = screen.size.width, h = screen.size.height
+            ZStack {
+                if let photo {
+                    Image(uiImage: photo).resizable().scaledToFill().frame(width: w, height: h).clipped()
+                        .scaleEffect(1.4).blur(radius: 50, opaque: true)
+                        .overlay(LinearGradient(colors: [.black.opacity(0.62), .black.opacity(0.86)], startPoint: .top, endPoint: .bottom))
+                } else {
+                    let shade = PersonTile.shade(name)
+                    light(shade, w * 2.1).position(x: w * (far ? 0.80 : 0.22), y: h * (far ? 0.12 : 0.24))
+                    light(shade, w * 1.5).opacity(0.7).position(x: w * (far ? 0.08 : 0.92), y: h * (far ? 0.62 : 0.80))
+                }
+            }.frame(width: w, height: h).clipped()
         }
-        .foregroundStyle(ArcRingPalette.textOnGlass)
-        .frame(maxWidth: .infinity, minHeight: 62).contentShape(Rectangle())
+        .opacity(awake ? 1 : 0.35).animation(.easeOut(duration: 0.6), value: awake)
+        .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 9).repeatForever(autoreverses: true)) { far = true }
+        }
+    }
+    private func light(_ color: Color, _ size: CGFloat) -> some View {
+        RadialGradient(colors: [color.opacity(0.9), color.opacity(0.45), color.opacity(0)], center: .center, startRadius: 0, endRadius: size / 2).frame(width: size, height: size)
     }
 }
 
-struct QuietButton: View {
-    let title: String
-    let icon: String
-    let action: () -> Void
+/// Who it is, large and round. It breathes while it rings and rests when you talk.
+struct CallFace: View {
+    let name: String
+    let number: String
+    let size: CGFloat
+    let waiting: Bool
+    @State private var here = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        Button(action: action) { QuietLabel(title: L(title), icon: icon) }.buttonStyle(PressStyle()).accessibilityLabel(L(title))
+        PersonTile(name: name, number: number, size: size, round: true)
+            .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
+            .phaseAnimator(waiting && !reduceMotion ? [1.0, 1.06] : [1.0]) { face, scale in face.scaleEffect(scale) } animation: { _ in .easeInOut(duration: 1.1) }
+            .scaleEffect(here || reduceMotion ? 1 : 0.6).opacity(here ? 1 : 0)
+            .onAppear { withAnimation(.spring(response: 0.55, dampingFraction: 0.62).delay(0.08)) { here = true } }
+    }
+}
+
+/// Words with a light that passes over them.
+struct PassingLight: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var words: some View { Text(text).font(.arc(.title3, .medium)).lineLimit(1).minimumScaleFactor(0.7) }
+    var body: some View {
+        words.foregroundStyle(ArcRingPalette.textOnGlass.opacity(reduceMotion ? 1 : 0.72))
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { box in
+                        LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 90)
+                            .keyframeAnimator(initialValue: CGFloat(-0.6), repeating: true) { light, place in light.offset(x: place * box.size.width) } keyframes: { _ in
+                                LinearKeyframe(1.2, duration: 1.7)
+                                LinearKeyframe(1.2, duration: 0.7)
+                            }
+                    }.mask { words }.environment(\.layoutDirection, .leftToRight)
+                }
+            }
     }
 }
 

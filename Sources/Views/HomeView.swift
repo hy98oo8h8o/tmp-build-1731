@@ -170,16 +170,16 @@ struct HomeView: View {
         let strip: CGFloat = folded ? 56 : !bridge.isConnected || bridge.isSample ? 48 : 0
         if !inConversation, folded || !keyboardUp {
             VStack(spacing: 0) {
-                CallStrip(session: session)
-                if !folded, !bridge.isConnected || bridge.isSample { LinkStrip(bridge: bridge) }
-                if !keyboardUp {
-                    if tab == .keypad {
-                        DialKeys(bridge: bridge, dialer: dialer, height: height - strip).transition(.opacity)
-                    }
-                    ArcTabBar(selected: $selectedTab, unread: bridge.unreadTexts)
+                if !keyboardUp, tab == .keypad {
+                    DialKeys(bridge: bridge, dialer: dialer, height: height - strip).transition(.opacity)
                 }
+                VStack(spacing: 0) {
+                    CallStrip(session: session)
+                    if !folded, !bridge.isConnected || bridge.isSample { LinkStrip(bridge: bridge) }
+                    if !keyboardUp { ArcTabBar(selected: $selectedTab, unread: bridge.unreadTexts) }
+                }
+                .glassSlab()
             }
-            .glassSlab()
             .id("\(language.choice)" + looks.look.id)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: tab == .keypad)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: folded)

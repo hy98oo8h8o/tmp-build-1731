@@ -133,7 +133,7 @@ final class ArcRingE2E: XCTestCase {
         check("fa: sample starts", sample.waitForExistence(timeout: 10)); if sample.exists { sample.tap() }
         Thread.sleep(forTimeInterval: 2); shot("fa-keypad")
         func at(_ x: Double, _ y: Double) { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap(); Thread.sleep(forTimeInterval: 1.5) }
-        for (i, x) in [0.9, 0.7, 0.3, 0.1].enumerated() { at(x, 0.945); shot("fa-tab\(i)"); if i == 2 { at(0.5, 0.32); shot("fa-conversation"); app.swipeRight(velocity: .fast); at(0.1, 0.12) } }
+        for (i, x) in [0.9, 0.7, 0.3, 0.1].enumerated() { at(x, 0.945); shot("fa-tab\(i)"); if i == 2 { at(0.5, 0.32); shot("fa-conversation"); at(0.93, 0.10) } }
         let row = app.buttons["شماره‌های اضطراری"].firstMatch
         check("fa: emergency row", row.exists); if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("fa-emergency") }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))
@@ -180,6 +180,10 @@ final class ArcRingE2E: XCTestCase {
         // 4. mute
         press("Mute"); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
         press("Mute")
+        if let keys = app.buttons.matching(NSPredicate(format: "label == %@", "Keypad")).allElementsBoundByIndex.last(where: { $0.isHittable }) {
+            keys.tap(); Thread.sleep(forTimeInterval: 1); if app.buttons["5"].firstMatch.isHittable { app.buttons["5"].firstMatch.tap() }; shot("07b-call-keys")
+            check("a key in the call reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:dtmf:5") }); press("Hide keypad")
+        }
         // 5. caller's voice: the app's own meter
         press("Back to the app"); Thread.sleep(forTimeInterval: 1)
         tab("Settings"); let diag = app.buttons["Call diagnostics"].firstMatch
