@@ -13,6 +13,10 @@ include $(THEOS_MAKE_PATH)/application.mk
 SUBPROJECTS += AudioTap AudioHelper
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
+# the package tool refuses scripts that are not executable (a checkout from Windows loses that)
+before-package::
+	chmod 0755 $(THEOS_STAGING_DIR)/DEBIAN/postinst $(THEOS_STAGING_DIR)/DEBIAN/prerm
+
 after-install::
 	install.exec "killall -9 mediaserverd || true"
 

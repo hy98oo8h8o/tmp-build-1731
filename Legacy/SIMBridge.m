@@ -451,8 +451,9 @@ static void RadioEvent(CFNotificationCenterRef center, void *observer, CFStringR
     }
     sqlite3_busy_timeout(db, 500);
     self.db = db;
-    if (self.lastRow < 0) {                                      // first run: don't replay the whole inbox, start from now
-        self.lastRow = [self maxRow];
+    long long newest = [self maxRow];
+    if (self.lastRow < 0 || self.lastRow > newest) {             // first run, or the inbox was restored: start from now, no replay
+        self.lastRow = newest;
         [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)self.lastRow forKey:@"lastSMSRow"];
     }
 }
@@ -503,7 +504,7 @@ static void RadioEvent(CFNotificationCenterRef center, void *observer, CFStringR
         if (d > 1e12) d /= 1e9;                                   // newer iOS stores nanoseconds
         NSString *body = t ? [NSString stringWithUTF8String:(const char *)t] : nil;
         NSString *from = h ? [NSString stringWithUTF8String:(const char *)h] : nil;
-        if (body.length > 12000) body = [[body substringToIndex:12000] stringByAppendingString:@"…"];
+        if (body.length > 12000) body = [[body substringToIndex:[body rangeOfComposedCharacterSequenceAtIndex:12000].location] stringByAppendingString:@"…"];
         static NSISO8601DateFormatter *iso; if (!iso) iso = [NSISO8601DateFormatter new];
         // stable id per message so the main iPhone can de-duplicate
         if (body.length) packet = @{@"type": @"sms", @"id": [self idForRow:number.longLongValue], @"sender": from.length ? from : @"Unknown", @"body": body,

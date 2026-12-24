@@ -56,6 +56,8 @@ static volatile float gInjPeak;
 static volatile uint32_t stHello, stVoice, stOut, stDrop;
 
 static uint32_t nowMs(void) { return (uint32_t)(mach_absolute_time() / gTicksPerMs); }
+// ms from then to now. Another thread may write "then" just after we read the clock: that is 0, not 49 days.
+static uint32_t since(uint32_t now, uint32_t then) { uint32_t d = now - then; return d > 0xFFFFFFFFu - 10000 ? 0 : d; }
 static const tc_fir *firFor(double inRate, double outRate) {
     double r = inRate / outRate;
     return r <= 1.05 ? &firUp : r <= 2.1 ? &firHalf : &firThird;
@@ -124,12 +126,13 @@ static void tapStream(int i, const AudioBufferList *bl, UInt32 frames) {
     float peak = 0;
     for (uint32_t k = 0; k < r.n; k += 4) { float v = readAt(&r, k); if (v < 0) v = -v; if (v > peak) peak = v; }
     s->frames += r.n; if (peak > s->peak) s->peak = peak;
-    if (i != gSel || s->rate < 8000 || s->rate > 96000) return;
+    double rate = s->rate;
+    if (i != gSel || !(rate >= 8000 && rate <= 96000)) return;
     if (__atomic_exchange_n(&gDownBusy, 1, __ATOMIC_ACQUIRE)) return;     // another thread is in here (stream change): skip, never wait
     static float in[TC_CHUNK]; static int16_t out[TC_CHUNK * 2 + 8];
     static double lastRate;
-    if (gDownSel != i || lastRate != s->rate) { tc_rs_reset(&gDownRs); gDownSel = i; lastRate = s->rate; }
-    const tc_fir *f = firFor(s->rate, 16000); double step = s->rate / 16000.0;
+    if (gDownSel != i || lastRate != rate) { tc_rs_reset(&gDownRs); gDownSel = i; lastRate = rate; }
+    const tc_fir *f = firFor(rate, 16000); double step = rate / 16000.0;
     for (uint32_t at = 0; at < r.n; ) {
         int c = r.n - at > TC_CHUNK ? TC_CHUNK : (int)(r.n - at);
         for (int k = 0; k < c; k++) in[k] = readAt(&r, at + (uint32_t)k);
@@ -334,7 +337,7 @@ static void *receiver(void *arg) {
         BOOL same = haveMain && mainAddr.sin_addr.s_addr == from.sin_addr.s_addr && mainAddr.sin_port == from.sin_port;
         // The main iPhone can say hello from two addresses (home Wi-Fi and hotspot). Stay with one; move only when it has
         // gone quiet, or when the voice now comes from the other one.
-        if (!same && (!haveMain || now - gLastAny > 2500 || (voice && now - gLastVoice > 400))) { mainAddr = from; haveMain = 1; same = YES; }
+        if (!same && (!haveMain || since(now, gLastAny) > 2500 || (voice && since(now, gLastVoice) > 400))) { mainAddr = from; haveMain = 1; same = YES; }
         pthread_mutex_unlock(&linkMu);
         if (same) gLastAny = now;
         if (hello) {
@@ -362,7 +365,7 @@ static void *sender(void *arg) {
         while ((n = tc_down_pull(&gDown, (int16_t *)(pkt + 12), 160, 640)) > 0) {
             pthread_mutex_lock(&linkMu);
             int s = msock; struct sockaddr_in to = mainAddr;
-            BOOL ok = gOn && haveMain && s >= 0 && nowMs() - gLastAny < 6000;  // nobody there: throw it away, never queue it
+            BOOL ok = gOn && haveMain && s >= 0 && since(nowMs(), gLastAny) < 6000;  // nobody there: throw it away, never queue it
             if (ok) {
                 if (++seq == 0) seq = 1;
                 arc_copy(pkt, "ARC1", 4); pkt[4] = 200; pkt[5] = 'P'; pkt[6] = (uint8_t)seq; pkt[7] = (uint8_t)(seq >> 8);
@@ -401,7 +404,7 @@ static void holdAwake(void) {
     uint64_t state = stateOf(tokAwake);       // low half: process id, high half: sign of life
     uint32_t beat = (uint32_t)(state >> 32); if (beat != beatValue || !beatMs) { beatValue = beat; beatMs = nowMs(); }
     // silent for 2 minutes: the app is gone, and by now its number may belong to some other program
-    int pid = gOff || nowMs() - beatMs > 120000 ? 0 : (int)(uint32_t)state;
+    int pid = gOff || since(nowMs(), beatMs) > 120000 ? 0 : (int)(uint32_t)state;
     if (pid == awakePid && (!pid || (awake && [awake valid]))) return;
     static uint32_t last; uint32_t now = nowMs();
     if (pid && pid == awakePid && now - last < 30000) return;
@@ -444,7 +447,7 @@ static void chooseCaller(uint32_t now) {
 static void logLine(void) {
     static uint32_t under, skips, over;
     NSMutableString *line = [NSMutableString stringWithFormat:@"[ArcRingTap] main=%d replace=%d mute=%d hello %u voice-in %u caller-out %u drop %u | wait %u ms cushion %u gap %u jump %u full %u | caller=%d |",
-        haveMain && nowMs() - gLastAny < 3000, gReplace, gMute, stHello, stVoice, stOut, stDrop,
+        haveMain && since(nowMs(), gLastAny) < 3000, gReplace, gMute, stHello, stVoice, stOut, stDrop,
         (unsigned)((TC_LOAD(&gVoice.head) - TC_LOAD(&gVoice.tail)) / 16), (unsigned)(gVoice.cushion / 16),
         (unsigned)(gVoice.underruns - under), (unsigned)(gVoice.skips - skips), (unsigned)(gVoice.overruns - over), gSel + 1];
     stHello = stVoice = stOut = stDrop = 0; under = gVoice.underruns; skips = gVoice.skips; over = gVoice.overruns;
@@ -466,7 +469,7 @@ static void control(void) {
     uint64_t call = off ? 0 : stateOf(tokCall);                // bit 0 = call audio wanted, bit 1 = muted
     int on = (int)(call & 1);
     // The app died in a call and nobody can tell us that the call is over: stop when the main iPhone is silent as well.
-    if (on && beatMs && now - beatMs > 120000 && now - gLastAny > 120000) on = 0;
+    if (on && beatMs && since(now, beatMs) > 120000 && since(now, gLastAny) > 120000) on = 0;
     gMute = (call & 2) != 0;
     if (on && !gOn) {
         gVoiceSeen = 0; gReplace = 0; gSel = -1; gMicOwner = 0; gSide = 0; gInjPeak = 0; gDownSel = -1;
@@ -482,7 +485,7 @@ static void control(void) {
     if (!on) return;
     // Your voice replaces this phone's microphone only while the main iPhone is really in the call: voice in the last
     // 1.5 s, or it has spoken in this call and still says hello (a short gap is silence, not this phone's room).
-    BOOL live = gVoiceSeen && (now - gLastVoice < 1500 || now - gLastAny < 5000);
+    BOOL live = gVoiceSeen && (since(now, gLastVoice) < 1500 || since(now, gLastAny) < 5000);
     if (live != (gReplace != 0)) { gReplace = live; if (!live) tc_voice_flush(&gVoice); NSLog(@"[ArcRingTap] microphone: %@", live ? @"main iPhone" : @"this phone"); }
     static uint32_t lastMicCalls, micIdle;                     // the converter that took the voice is gone: let the next one take over
     if (gMicCalls != lastMicCalls) { lastMicCalls = gMicCalls; micIdle = 0; } else if (gMicOwner && ++micIdle >= 3) { gMicOwner = 0; micIdle = 0; }
