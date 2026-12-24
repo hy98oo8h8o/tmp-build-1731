@@ -245,7 +245,7 @@ final class ArcRingE2E: XCTestCase {
             let swatch = app.buttons[name].firstMatch
             for _ in 0..<5 where swatch.exists && !(swatch.frame.minX >= 0 && swatch.frame.maxX <= app.frame.width) {
                 let y = swatch.frame.midY / app.frame.height, left = swatch.frame.minX < 0
-                at(left ? 0.25 : 0.75, y).press(forDuration: 0.05, thenDragTo: at(left ? 0.75 : 0.25, y)); Thread.sleep(forTimeInterval: 0.8)
+                app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.25 : 0.75, dy: y)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.75 : 0.25, dy: y))); Thread.sleep(forTimeInterval: 0.8)
             }
             if swatch.exists { swatch.tap() }
             Thread.sleep(forTimeInterval: 1); if i == 0 { shot("40-looks") }
