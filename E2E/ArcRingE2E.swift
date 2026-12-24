@@ -39,8 +39,9 @@ final class ArcRingE2E: XCTestCase {
     func tab(_ name: String) { let b = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch; if b.waitForExistence(timeout: 5) { b.tap() } }
 
     func press(_ name: String) {                                  // a missing button is a failure, not the end of the test
-        let b = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
-        if b.waitForExistence(timeout: 4) { b.tap() } else { check("button \(name)", false, "not on the screen") }
+        let all = app.buttons.matching(NSPredicate(format: "label == %@", name))
+        if until(4, { all.allElementsBoundByIndex.contains { $0.isHittable } }), let b = all.allElementsBoundByIndex.first(where: { $0.isHittable }) { b.tap() }
+        else { shot("missing-\(name)"); check("button \(name)", false, "not on the screen") }
     }
 
     /// Apple's call screen: does the call keep ringing, and does Accept reach the SIM phone?
@@ -98,7 +99,7 @@ final class ArcRingE2E: XCTestCase {
         press("Mute"); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
         press("Mute")
         // 5. caller's voice: the app's own meter
-        press("More"); press("Back to the app"); Thread.sleep(forTimeInterval: 1)
+        press("Back to the app"); Thread.sleep(forTimeInterval: 1)
         tab("Settings"); let diag = app.buttons["Call diagnostics"].firstMatch
         for _ in 0..<5 where !diag.isHittable { app.swipeUp() }
         shot("08-settings"); if diag.exists { diag.tap(); Thread.sleep(forTimeInterval: 3) }

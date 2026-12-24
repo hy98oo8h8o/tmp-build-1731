@@ -21,7 +21,7 @@ let cases: [(String, String?)] = [
     ("Telegram code: 54321\n\nYou can also tap on this link to log in:\nhttps://t.me/login/54321", "54321"),
     ("Your OTP for card 1234 is 567890. Valid for 5 minutes", "567890"),
     ("Account 1234: 556677 is your OTP", "556677"),
-    ("Call me at 0912 123 4567", nil),
+    ("Call me at 0912 000 0000", nil),
     ("Call 88881234 for the code", nil),
     ("See you in 2026", nil),
     ("Your code is 2026", "2026"),
