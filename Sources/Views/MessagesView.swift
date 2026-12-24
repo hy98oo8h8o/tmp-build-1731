@@ -113,7 +113,7 @@ struct MessagesListView: View {
             }
             .problemAlert($problem, bridge: bridge)
             .deleteQuestion("Delete this conversation?", item: $deleting, onSIM: { row in bridge.canDeleteOnSIMPhone(bridge.thread(row.id).map(\.id)) }) { row, both in
-                outbox.items(for: row.id).forEach(outbox.delete)
+                for item in outbox.items(for: row.id) { outbox.delete(item) }
                 bridge.drafts = bridge.drafts.filter { PhoneEntry.threadKey($0.key) != row.id }
                 problem = bridge.thread(row.id).isEmpty ? nil : bridge.deleteConversation(row.id, alsoOnSIMPhone: both)
             }
@@ -303,7 +303,7 @@ struct ConversationView: View {
             problem = bridge.deleteTexts([message.id], alsoOnSIMPhone: both)
         }
         .deleteQuestion("Delete this conversation?", item: $deletingAll, onSIM: { bridge.canDeleteOnSIMPhone(bridge.thread($0).map(\.id)) }) { key, both in
-            outbox.items(for: key).forEach(outbox.delete)
+            for item in outbox.items(for: key) { outbox.delete(item) }
             bridge.drafts[number] = nil
             problem = bridge.thread(key).isEmpty ? nil : bridge.deleteConversation(key, alsoOnSIMPhone: both)
             if problem == nil { dismiss() }
@@ -430,7 +430,7 @@ private struct Bubble: View {
             guard let url = match.url, let range = Range(match.range, in: text),
                   let from = AttributedString.Index(range.lowerBound, within: result), let to = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[from..<to].link = url
-            result[from..<to].underlineStyle = .single
+            result[from..<to].swiftUI.underlineStyle = .single
         }
         return result
     }

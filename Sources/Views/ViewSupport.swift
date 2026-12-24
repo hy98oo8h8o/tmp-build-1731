@@ -285,7 +285,8 @@ final class Outbox: ObservableObject {
         for message in bridge.messages where !known.contains(message.id) {
             known.insert(message.id)
             guard message.outgoing == true else { continue }
-            let matches = items.filter { $0.text == message.body && PhoneEntry.threadKey($0.number) == PhoneEntry.threadKey(message.sender) }
+            // Only a text from after the attempt can be its confirmation; an older one with the same words comes from the history.
+            let matches = items.filter { $0.text == message.body && message.receivedAt > $0.date && PhoneEntry.threadKey($0.number) == PhoneEntry.threadKey(message.sender) }
             if let done = matches.first(where: { $0.state == .sending }) ?? matches.first { delete(done) }
         }
         guard !bridge.isSending, let index = items.firstIndex(where: { $0.state == .sending }) else { return }

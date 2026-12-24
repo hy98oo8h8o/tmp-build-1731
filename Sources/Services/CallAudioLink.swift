@@ -98,6 +98,8 @@ final class CallAudioLink {
 
     var statusText: String { gate.locked { status } }
     var stats: CallAudioStats { gate.locked { latest } }
+    /// The voices right now, for the line on the call screen (one reader, about ten times a second).
+    func levelsNow() -> (mic: Float, caller: Float) { unit.levels() }
 
     /// Mute: the caller hears silence. Always off again for the next call.
     var muted: Bool {

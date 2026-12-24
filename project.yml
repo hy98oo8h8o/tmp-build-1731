@@ -19,6 +19,7 @@ targets:
       - path: Sources/Models
       - path: Sources/Services
       - path: Sources/Resources/Assets.xcassets
+      - path: Sources/Resources/Fonts
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.PhoneRelay

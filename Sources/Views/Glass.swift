@@ -77,14 +77,14 @@ final class VoiceFeed: ObservableObject {
     }
 
     private func tick() {
-        let stats = CallAudioLink.shared.stats
+        let stats = CallAudioLink.shared.stats, now = CallAudioLink.shared.levelsNow()
         let on = stats.running && stats.connected
-        caller.insert(on && stats.packetsIn > 0 ? Self.height(stats.callerLevel) : 0, at: 0); caller.removeLast()
-        mine.insert(on && stats.packetsOut > 0 && !muted ? Self.height(stats.micLevel) : 0, at: 0); mine.removeLast()
+        caller.insert(on && stats.packetsIn > 0 ? Self.height(now.caller) : 0, at: 0); caller.removeLast()
+        mine.insert(on && stats.packetsOut > 0 && !muted ? Self.height(now.mic) : 0, at: 0); mine.removeLast()
         ticks += 1
         stamp = Date()
-        let now = caller.contains { $0 > 0 } || mine.contains { $0 > 0 }
-        if moving != now { moving = now }
+        let alive = caller.contains { $0 > 0 } || mine.contains { $0 > 0 }
+        if moving != alive { moving = alive }
     }
 
     /// Loudness as the ear hears it: -50 dB and below is flat, full scale is 1.
@@ -137,7 +137,7 @@ struct SilverLine: View {
         let left = side(feed.caller, part, size, direction: -1), right = side(feed.mine, part, size, direction: 1)
         return Path { path in
             // edge to the middle, then the middle to the other edge, as one smooth stroke
-            let points = left.reversed() + right.dropFirst()
+            let points: [CGPoint] = Array(left.reversed()) + Array(right.dropFirst())
             guard let first = points.first, let last = points.last else { return }
             path.move(to: first)
             for (a, b) in zip(points.dropFirst(), points.dropFirst(2)) {

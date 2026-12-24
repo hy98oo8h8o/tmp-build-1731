@@ -26,6 +26,7 @@ final class CallAudioUnit {
     struct Counters {
         var renderedFrames = 0, micFrames = 0, micDropped = 0
         var micPeak: Float = 0, callerPeak: Float = 0
+        var micNow: Float = 0, callerNow: Float = 0               // since the last levels(), for the voice line on the screen
         var micError: OSStatus = 0
     }
 
@@ -165,6 +166,15 @@ final class CallAudioUnit {
         }
     }
 
+    /// Loudest sample of both voices since the last call of this function.
+    func levels() -> (mic: Float, caller: Float) {
+        lock.locked {
+            let now = (counters.micNow, counters.callerNow)
+            counters.micNow = 0; counters.callerNow = 0
+            return now
+        }
+    }
+
     // MARK: audio thread (no allocation, no waiting)
 
     fileprivate func micCallback(_ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>, _ time: UnsafePointer<AudioTimeStamp>,
@@ -190,6 +200,7 @@ final class CallAudioUnit {
             }
             micCount += n
             counters.micPeak = max(counters.micPeak, peak / 32768)
+            counters.micNow = max(counters.micNow, peak / 32768)
         }
         micReady.add(data: 1)
         return status
@@ -208,6 +219,7 @@ final class CallAudioUnit {
             for i in 0 ..< n { peak = max(peak, abs(playScratch[i])) }
             counters.renderedFrames += n
             counters.callerPeak = max(counters.callerPeak, peak)
+            counters.callerNow = max(counters.callerNow, peak)
         }
         for b in list {
             guard let p = b.mData?.assumingMemoryBound(to: Int16.self) else { continue }
