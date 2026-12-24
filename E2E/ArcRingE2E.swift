@@ -81,7 +81,7 @@ final class ArcRingE2E: XCTestCase {
         if field.waitForExistence(timeout: 5) { field.tap(); field.typeText("Reply 123"); shot("03-typing"); app.buttons["Send"].tap() }
         check("text out: reached the SIM phone", until(10) { self.sim("stat")["text"] as? String == "Reply 123" })
         Thread.sleep(forTimeInterval: 3); shot("04-text-sent")
-        if app.navigationBars.buttons.firstMatch.exists { app.navigationBars.buttons.firstMatch.tap() }
+        press("Back")
 
         // 3. a call comes in and is answered with the slider
         sim("ring"); let answer = app.descendants(matching: .any)["Answer call"].firstMatch

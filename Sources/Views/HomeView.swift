@@ -32,8 +32,9 @@ struct HomeView: View {
     private var tab: ArcTab { ArcTab(rawValue: selectedTab) ?? .keypad }
 
     var body: some View {
-        screens
-            .safeAreaInset(edge: .top, spacing: 0) { CallReturnBar(session: session) }
+        // above the pages, not over them: as an inset it covered the Back button of an open conversation
+        VStack(spacing: 0) { CallReturnBar(session: session); screens }
+            .background(GlassBackground())
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
             .onChange(of: scenePhase) { _, phase in
