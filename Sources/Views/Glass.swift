@@ -104,10 +104,10 @@ struct VoiceSilk: View {
     var muted = false
     @StateObject private var feed = VoiceFeed()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let threads = 30, steps = 44
+    private static let threads = 24, steps = 40
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 40, paused: reduceMotion)) { time in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { time in
             Canvas { context, size in draw(&context, size, time.date) }
         }
         .environment(\.layoutDirection, .leftToRight)

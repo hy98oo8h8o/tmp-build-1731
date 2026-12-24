@@ -5,6 +5,13 @@ TOKEN = 0x1234ABCD; NUMBER = "+15550100"
 out = open("fake.log", "w", buffering=1)
 def log(*a): print("%.2f" % time.time(), *a, file=out)
 S = dict(link=None, call=None, state=None, muted=False, got=[], voice=0, hellos=0, peak=0, samples=0, bad=0, first=None, gapmax=0.0, last=None)
+def machine():
+    last = time.time()
+    while True:
+        time.sleep(.02); now = time.time()
+        if now - last > .1 and S["first"]: S.setdefault("stalls", []).append([round(now - S["first"], 2), round(now - last, 2)])
+        last = now
+threading.Thread(target=machine, daemon=True).start()
 pcm = bytearray(); lock = threading.Lock()
 def send(p):
     c = S["link"]
@@ -74,7 +81,7 @@ def udp_out():
 def command(line):
     w, _, rest = line.partition(" ")
     if w == "ring":
-        S.update(call=str(uuid.uuid4()).upper(), state="ringing", voice=0, samples=0, peak=0, gapmax=0.0, gaps=[], first=None, last=None, got=[]); pcm.clear(); calls()
+        S.update(call=str(uuid.uuid4()).upper(), state="ringing", voice=0, samples=0, peak=0, gapmax=0.0, gaps=[], stalls=[], first=None, last=None, got=[]); pcm.clear(); calls()
     elif w == "end": S["state"] = None; send(dict(type="call_ended", id=S["call"]))
     elif w == "sms": send(dict(type="sms", id=str(uuid.uuid4()).upper(), sender=NUMBER, body=rest))
     elif w == "drop":

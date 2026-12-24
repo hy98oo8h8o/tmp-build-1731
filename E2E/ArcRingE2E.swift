@@ -75,7 +75,7 @@ final class ArcRingE2E: XCTestCase {
             answer.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).press(forDuration: 0.15, thenDragTo: answer.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
             Thread.sleep(forTimeInterval: 1); alerts(); Thread.sleep(forTimeInterval: 25)
             let s = sim("stat"), holes = s["gaps"] as? [[Double]] ?? []
-            print("E2E NOTE voice call \(call): packets \(number(s, "voice")), [second of the call, length] of each hole: \(holes)")
+            print("E2E NOTE voice call \(call): packets \(number(s, "voice")), [second of the call, length] of each hole: \(holes); the machine itself stood still: \(s["stalls"] ?? "")")
             check("no hole in the voice after the first 3 seconds, call \(call)", number(s, "voice") > 700 && !holes.contains { $0[0] > 3 && $0[1] > 0.3 }, "\(holes)")
             sim("end"); Thread.sleep(forTimeInterval: 5)
         }
