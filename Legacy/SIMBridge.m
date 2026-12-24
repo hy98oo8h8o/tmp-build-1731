@@ -3,6 +3,7 @@
 #import <objc/message.h>
 #import <dlfcn.h>
 #import <sqlite3.h>
+#import "CodeDetect.h"
 
 #define MSG(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
 
@@ -47,6 +48,7 @@ static BOOL IsUp(int status) { return status == kActive || status == kHeld || st
 // texts out: one at a time
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *outbox;
 @property(nonatomic) BOOL sending, messagesAppDead;
+@property(nonatomic) long long codesRow;                                               // every row up to here was looked at for codes
 @property(nonatomic, copy) void (^radioResult)(int result);              // 1 sent, 0 refused, -1 no answer
 // texts in: rows the main iPhone has not confirmed yet
 @property(nonatomic, strong) NSMutableOrderedSet<NSNumber *> *unconfirmed;
@@ -305,7 +307,7 @@ static BOOL IsUp(int status) { return status == kActive || status == kHeld || st
 #pragma mark texts
 
 // Messages-app engine (IMCore). Needs a live connection to imagent first, otherwise sendMessage: silently does nothing.
-- (BOOL)sendViaIMCore:(NSString *)text to:(NSString *)number {
+- (void)connectMessages {
     id daemon = Call0(NSClassFromString(@"IMDaemonController"), @"sharedController") ?: Call0(NSClassFromString(@"IMDaemonController"), @"sharedInstance");
     if (daemon && !BoolOf(daemon, @"isConnected")) {
         // In the 0.6.x logs imagent was connected but no text ever went out. We never registered as a listener, which its
@@ -316,14 +318,24 @@ static BOOL IsUp(int status) { return status == kActive || status == kHeld || st
         if ([daemon respondsToSelector:launch]) MSG(BOOL, BOOL)(daemon, launch, YES); else Call0(daemon, @"connectToDaemon");
         Call0(daemon, @"blockUntilConnected");
     }
-    id service = Call0(NSClassFromString(@"IMServiceImpl"), @"smsService") ?: Call0(NSClassFromString(@"IMService"), @"smsService");
-    id account = Call1(Call0(NSClassFromString(@"IMAccountController"), @"sharedInstance"), @"bestAccountForService:", service);
+}
+// name: smsService or iMessageService
+- (id)service:(NSString *)name { return Call0(NSClassFromString(@"IMServiceImpl"), name) ?: Call0(NSClassFromString(@"IMService"), name); }
+- (id)accountFor:(id)service { return service ? Call1(Call0(NSClassFromString(@"IMAccountController"), @"sharedInstance"), @"bestAccountForService:", service) : nil; }
+
+- (BOOL)sendViaIMCore:(NSString *)text to:(NSString *)number service:(NSString *)name {
+    [self connectMessages];
+    id daemon = Call0(NSClassFromString(@"IMDaemonController"), @"sharedController") ?: Call0(NSClassFromString(@"IMDaemonController"), @"sharedInstance");
+    id service = [self service:name], account = [self accountFor:service];
+    BOOL only = [name isEqualToString:@"iMessageService"];       // this one may leave as an iMessage or not at all
+    if (only && (!service || Call0(account, @"service") != service)) return NO;
     id handle = Call1(account, @"imHandleWithID:", number);
     id chat = Call1(Call0(NSClassFromString(@"IMChatRegistry"), @"sharedInstance"), @"chatForIMHandle:", handle);
     Class Msg = NSClassFromString(@"IMMessage");
     SEL make = NSSelectorFromString(@"instantMessageWithText:flags:");
     NSLog(@"[ArcRing] IMCore daemon=%d service=%d account=%d chat=%d", BoolOf(daemon, @"isConnected"), service != nil, account != nil, chat != nil);
     if (!chat || !Msg || ![Msg respondsToSelector:make]) return NO;
+    if (only && Call0(Call0(chat, @"account"), @"service") != service) return NO;
     id message = MSG(id, id, unsigned long long)(Msg, make, [[NSAttributedString alloc] initWithString:text], 0x100005ULL);
     if (!message) return NO;
     Call1(chat, @"sendMessage:", message);
@@ -396,8 +408,9 @@ static void RadioEvent(CFNotificationCenterRef center, void *observer, CFStringR
     self.sending = YES;
     NSDictionary *job = self.outbox.firstObject; [self.outbox removeObjectAtIndex:0];
     if (!self.db) [self openInbox];
+    if (job[@"code"]) { [self sendCode:job]; return; }
     long long before = [self maxRow];
-    if (self.messagesAppDead || !self.db || ![self sendViaIMCore:job[@"text"] to:job[@"to"]]) { [self sendByRadio:job]; return; }
+    if (self.messagesAppDead || !self.db || ![self sendViaIMCore:job[@"text"] to:job[@"to"] service:@"smsService"]) { [self sendByRadio:job]; return; }
     [self watchText:job after:before row:0 tries:0];
 }
 - (void)watchText:(NSDictionary *)job after:(long long)before row:(long long)row tries:(int)tries {
@@ -472,22 +485,129 @@ static void RadioEvent(CFNotificationCenterRef center, void *observer, CFStringR
 - (void)pollInbox {
     if (!self.db) { [self openInbox]; if (!self.db) return; }
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(self.db, "SELECT ROWID FROM message WHERE ROWID > ? AND is_from_me = 0 AND text IS NOT NULL ORDER BY ROWID LIMIT 50", -1, &st, NULL) != SQLITE_OK) return;
+    if (sqlite3_prepare_v2(self.db, "SELECT m.ROWID, IFNULL(m.service,''), IFNULL(h.id,'') FROM message m LEFT JOIN handle h ON m.handle_id = h.ROWID WHERE m.ROWID > ? AND m.is_from_me = 0 AND m.text IS NOT NULL ORDER BY m.ROWID LIMIT 50", -1, &st, NULL) != SQLITE_OK) return;
     sqlite3_bind_int64(st, 1, self.lastRow);
     NSMutableArray<NSNumber *> *fresh = [NSMutableArray new];
-    while (sqlite3_step(st) == SQLITE_ROW) [fresh addObject:@(sqlite3_column_int64(st, 0))];
+    long long newest = 0; NSString *codes = self.codesAddress;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        newest = sqlite3_column_int64(st, 0);
+        const char *service = (const char *)sqlite3_column_text(st, 1), *from = (const char *)sqlite3_column_text(st, 2);
+        // an iMessage from the address we pass codes on to is never a new text for the main iPhone
+        if (codes && service && [@(service) isEqualToString:@"iMessage"] && from && [@(from) caseInsensitiveCompare:codes] == NSOrderedSame) continue;
+        [fresh addObject:@(newest)];
+    }
     sqlite3_finalize(st);
-    if (!fresh.count) return;
-    self.lastRow = fresh.lastObject.longLongValue;
+    if (!newest) return;
+    self.lastRow = newest;
     [self.unconfirmed addObjectsFromArray:fresh];
     while (self.unconfirmed.count > 500) [self.unconfirmed removeObjectAtIndex:0];
     [self saveInbox];
     for (NSNumber *row in fresh) [self sendTextRow:row];
+    for (NSNumber *row in fresh) [self passOnCode:row.longLongValue];
 }
+
+#pragma mark codes
+
+- (NSString *)codesAddress { return StringOrNil([[NSUserDefaults standardUserDefaults] stringForKey:@"codesAddress"]); }
+
+- (NSString *)setCodesAddress:(NSString *)address requestID:(NSString *)requestID {
+    NSUserDefaults *store = [NSUserDefaults standardUserDefaults];
+    if (requestID) [store setObject:requestID forKey:@"codesRequest"];
+    address = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!address.length) { [store removeObjectForKey:@"codesAddress"]; return @"Codes stay in ArcRing. Nothing is passed on to Messages."; }
+    // An email address on purpose: a phone number could be this SIM's own number, and could be reached by SMS (costs, loop).
+    NSPredicate *email = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}[.][A-Za-z]{2,24}"];
+    if (address.length > 254 || ![email evaluateWithObject:address]) return nil;
+    [store setObject:address forKey:@"codesAddress"];
+    self.codesRow = MAX([self maxRow], self.lastRow);            // only texts from now on
+    if ([self callsUp]) return @"Saved. Checked again after the call.";   // connecting to Messages can take a moment: not during a call
+    return [self codesProblem] ?: @"Ready. Codes will also arrive in Messages on your iPhone.";
+}
+
+// Why a code cannot be passed on right now, as a sentence for H; nil = everything is fine.
+- (NSString *)codesProblem {
+    [self connectMessages];
+    id account = [self accountFor:[self service:@"iMessageService"]];
+    // Only looked at, never switched on: activating iMessage can send a paid SMS. "P:" = signed in with a phone number.
+    if (!account || !BoolOf(account, @"isActive") || ![StringOrNil(Call0(account, @"login")) hasPrefix:@"P:"])
+        return @"iMessage is not active with this SIM. Codes come as ArcRing notifications only.";
+    // Messages may send a failed iMessage as a paid SMS. Only iOS can rule that out, so it has to be switched off there.
+    BOOL (*fallback)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "IMSMSFallbackEnabled");
+    if (!fallback || fallback()) return @"Turn off \"Send as SMS\" on the SIM phone first: Settings, Messages. Until then no codes are passed on.";
+    return nil;
+}
+- (void)codesStatus:(NSString *)sentence {
+    NSString *request = [[NSUserDefaults standardUserDefaults] stringForKey:@"codesRequest"] ?: NSUUID.UUID.UUIDString;
+    [self send:@{@"type": @"codes_status", @"id": request, @"body": sentence}];
+}
+
+- (void)passOnCode:(long long)row {
+    NSString *address = self.codesAddress;
+    if (!address || !self.db || row <= self.codesRow) return;
+    self.codesRow = row;
+    if ([self callsUp]) return;                                  // calls come first; the main app shows the code anyway
+    // every row is looked at once: pollInbox never returns one twice, not even after a restart
+    sqlite3_stmt *st = NULL; NSString *text = nil;
+    if (sqlite3_prepare_v2(self.db, "SELECT text, date FROM message WHERE ROWID = ? AND is_from_me = 0 AND service = 'SMS'", -1, &st, NULL) != SQLITE_OK) return;
+    sqlite3_bind_int64(st, 1, row);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        const char *t = (const char *)sqlite3_column_text(st, 0); double d = sqlite3_column_double(st, 1); if (d > 1e12) d /= 1e9;
+        // an old code (this app was not running) is of no use any more
+        if (t && fabs([NSDate timeIntervalSinceReferenceDate] - d) < 600) text = [NSString stringWithUTF8String:t];
+    }
+    sqlite3_finalize(st);
+    if (!text.length || text.length > 1200) return;
+    NSMutableData *units = [NSMutableData dataWithLength:text.length * sizeof(unichar)];
+    [text getCharacters:units.mutableBytes range:NSMakeRange(0, text.length)];
+    if (!cd_has_code(units.bytes, (int)text.length)) return;
+    NSLog(@"[ArcRing] a text with a code: passing it on as iMessage");
+    [self.outbox addObject:@{@"code": @YES, @"text": text, @"to": address}];   // after H's own texts
+    [self sendNextText];
+}
+
+- (void)sendCode:(NSDictionary *)job {
+    void (^finish)(NSString *) = ^(NSString *sentence) {
+        if (sentence) { NSLog(@"[ArcRing] code not passed on"); [self codesStatus:sentence]; }
+        self.sending = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self sendNextText]; });
+    };
+    if ([self callsUp]) { finish(nil); return; }
+    NSString *problem = self.db ? [self codesProblem] : @"The SIM phone cannot read its texts.";
+    if (problem) { finish(problem); return; }
+    long long before = [self maxRow];
+    if (![self sendViaIMCore:job[@"text"] to:job[@"to"] service:@"iMessageService"]) { finish(@"A code could not be passed on: Messages on the SIM phone refused it."); return; }
+    [self watchCode:before tries:0 finish:finish];
+}
+// Never a second try, and never another way: one text, at most one iMessage.
+- (void)watchCode:(long long)before tries:(int)tries finish:(void (^)(NSString *))finish {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        long long mine = [self firstOutgoingAfter:before];
+        if (mine) {
+            sqlite3_stmt *st = NULL; BOOL sms = NO;
+            if (sqlite3_prepare_v2(self.db, "SELECT service FROM message WHERE ROWID = ?", -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, mine);
+                if (sqlite3_step(st) == SQLITE_ROW) { const char *s = (const char *)sqlite3_column_text(st, 0); sms = s && ![@(s) isEqualToString:@"iMessage"]; }
+            }
+            sqlite3_finalize(st);
+            if (sms) {                                           // must not happen; if it does, it happens once
+                [self setCodesAddress:nil requestID:nil];
+                finish(@"Passing on codes was switched off: the SIM phone used an SMS instead of iMessage."); return;
+            }
+            int state = [self stateOfRow:mine];
+            if (state == 2) { NSLog(@"[ArcRing] code passed on"); finish(nil); return; }
+            if (self.outbox.count) { finish(nil); return; }      // it is on its way; H's own texts do not wait for the result
+            if (state == -1) { finish(@"A code did not reach your Messages. Check that this address can receive iMessages."); return; }
+        }
+        if (tries < 12) { [self watchCode:before tries:tries + 1 finish:finish]; return; }
+        finish(mine ? nil : @"A code could not be passed on: Messages on the SIM phone did nothing with it.");
+    });
+}
+
 - (void)saveInbox {
     NSUserDefaults *store = [NSUserDefaults standardUserDefaults];
     [store setObject:self.unconfirmed.array forKey:@"unconfirmedSMSRows"];
     [store setInteger:(NSInteger)self.lastRow forKey:@"lastSMSRow"];
+    [store synchronize];                                         // on disk before anything is sent: a crash must not repeat it
 }
 - (NSString *)idForRow:(long long)row { return [NSString stringWithFormat:@"5A5A5A5A-0000-4000-8000-%012llX", row]; }
 

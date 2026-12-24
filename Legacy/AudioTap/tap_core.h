@@ -174,11 +174,89 @@ static void tc_voice_pull(tc_voice *v, const tc_fir *f, double ratio, float *out
     TC_STORE(&v->tail, t);
 }
 
+// ---------- who is who in the call's audio cycle, and what may pass ----------
+// One cycle, always on one thread (every call in the logs):
+//   mic converter (2 ch) -> our side's units -> R, M -> caller's units -> earpiece converter (mono)
+// Rule while this phone's microphone is not allowed: whatever leaves a mic converter is the main iPhone's voice or silence,
+// and only ONE converter ever gets the voice. Used by the hooks and, unchanged, by the simulation.
+enum { TC_PASS, TC_SILENCE, TC_VOICE };
+enum { TC_OTHER, TC_MIC, TC_EAR };
+typedef struct {
+    volatile uintptr_t io;              // the cycle's thread
+    volatile int side, pos;             // 0 unknown, 1 our side, 2 caller's side, 3 cycle over (after the earpiece converter)
+    volatile uintptr_t owner;           // the one converter that gets the voice
+    volatile uint32_t ownerCalls, pairCalls;
+    volatile int early;                 // units blanked before the cycle was recognised (at most 48, about 3 rounds)
+    volatile int cycleMic, mono;        // mono: no 2-channel mic converter for a second (another route or a headset)
+    uint32_t seenOwner, seenPair; int idleOwner, idlePair;      // control queue only
+} tc_cycle;
+static void tc_cycle_reset(tc_cycle *c) { c->io = 0; c->side = c->pos = c->cycleMic = c->mono = c->early = 0; c->idleOwner = c->idlePair = 0; __atomic_store_n(&c->owner, 0, __ATOMIC_RELEASE); }
+
+// A converter whose OUTPUT runs at call rate (8-24 kHz) has just run.
+static int tc_on_convert(tc_cycle *c, uintptr_t conv, uintptr_t self, int inCh, int outCh, int inCall, int ownMic, int mute, int *role) {
+    int mic = inCh == 2;
+    *role = TC_OTHER;
+    // Before the call is known here (the first moments after answering, or the Bridge app is not running): blocked already.
+    if (!inCall) return !ownMic && (mic || (inCh == 1 && outCh == 2)) ? TC_SILENCE : TC_PASS;
+    if (mic) {
+        c->io = self; c->pairCalls++;
+        if (c->mono) { c->mono = 0; __atomic_store_n(&c->owner, 0, __ATOMIC_RELEASE); }
+    } else {
+        if (c->io && c->io != self) return TC_PASS;             // not the call's thread
+        int side = c->side;
+        if (side == 2 || (side == 0 && inCh == 1 && outCh == 2)) { if (side == 2) c->side = 3; *role = TC_EAR; return ownMic ? TC_PASS : TC_SILENCE; }
+        if (side == 1) return TC_PASS;                          // inside our side: what goes in there is clean already
+        if (!c->mono) return ownMic ? TC_PASS : TC_SILENCE;     // unknown: rather silent than this phone's room
+    }
+    c->side = 1; c->pos = 0; c->cycleMic = 1; *role = TC_MIC;
+    if (ownMic) return mute ? TC_SILENCE : TC_PASS;
+    uintptr_t none = 0;
+    if (c->owner != conv) __atomic_compare_exchange_n(&c->owner, &none, conv, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    if (c->owner != conv) return TC_SILENCE;                    // a second converter gets silence, never the voice again
+    c->ownerCalls++;
+    return TC_VOICE;
+}
+static void tc_on_render(tc_cycle *c, uintptr_t self, int bus, int callRate) {
+    if (!callRate) return;
+    if (bus == 1 && (!c->io || c->mono)) c->io = self;
+    if (c->io == self) { c->side = 2; c->pos = 0; c->cycleMic = 0; }
+}
+// Returns 1 when this unit's output must be blanked: our side runs although no mic converter was seen in this cycle.
+static int tc_on_process(tc_cycle *c, uintptr_t self, int ownMic, int *up, int *down, int *pos) {
+    *up = *down = *pos = 0;
+    if (!c->io) return !ownMic && c->early < 48 && ++c->early;   // first moments: silence, but never for long (it could be the caller)
+    if (c->io != self) return 0;
+    int side = c->side;
+    if (side == 1 || side == 3) *up = 1; else if (side == 2) { *down = 1; *pos = c->pos++; }
+    return side == 3 && !ownMic && !c->cycleMic;
+}
+// Ten times a second during a call: the owner is gone (route change) -> the next converter may have the voice.
+static void tc_cycle_tick(tc_cycle *c) {
+    if (c->ownerCalls != c->seenOwner) { c->seenOwner = c->ownerCalls; c->idleOwner = 0; }
+    else if (c->owner && ++c->idleOwner >= 3) { __atomic_store_n(&c->owner, 0, __ATOMIC_RELEASE); c->idleOwner = 0; }
+    if (c->pairCalls != c->seenPair) { c->seenPair = c->pairCalls; c->idlePair = 0; }
+    else if (!c->mono && ++c->idlePair >= 10) { c->mono = 1; c->idlePair = 0; }
+}
+// Writes n samples to the FIRST channel of a mic converter's output and silence to every other one, so nothing of the room
+// is left and the voice is in there once. (The iPhone 5 compares its two microphones and pushes down what is equally loud
+// in both: log 13:20:24, 0.33 in, 0.02 out.)
+static void tc_put(void *data, uint32_t bytes, int isFloat, int bits, uint32_t chans, int first, uint32_t at, const float *v, int n) {
+    uint32_t room = bytes / (uint32_t)(bits / 8);
+    for (uint32_t ch = 0; ch < chans; ch++) for (int k = 0; k < n; k++) {
+        uint32_t idx = (at + (uint32_t)k) * chans + ch; if (idx >= room) break;
+        float x = first && ch == 0 ? v[k] : 0;
+        if (isFloat) ((float *)data)[idx] = x;
+        else if (bits == 32) ((int32_t *)data)[idx] = (int32_t)(x * 2147483000.0f);
+        else ((int16_t *)data)[idx] = tc_i16(x);
+    }
+}
+
 // ---------- which stream is the caller? (called 5 times a second, not on the audio thread) ----------
 // Order of the call's audio cycle, the same in every call logged on this iPhone 5:
 //   microphone converter -> P P [echo/noise units] P P P -> R M -> P P P P ... -> speaker converter
 // Everything between the microphone and R/M is OUR side (it carries the voice we inject). The first P after R/M is the
-// caller, before any volume control. Second choice: the echo canceller's reference input (Z), the caller by definition.
+// caller, before any volume control. Second choice: what goes INTO the earpiece converter (S), taken before its output is
+// blanked. Third: the echo canceller's reference input (Z).
 #define TC_HIST 32            // 6.4 s
 typedef struct {
     int used, active, bits; char kind; float rate;
@@ -201,7 +279,8 @@ static int tc_is_own(const tc_pick *p, const tc_cand *c) {        // moves exact
 static int tc_tier(const tc_cand *c) {
     if (!c->used || !c->active) return 0;
     int callRate = c->rate >= 8000 && c->rate <= 24000;
-    if (c->kind == 'P' && callRate && c->bits <= 32 && !c->upHold && c->hold) return c->own ? 2 : 4;
+    if (c->kind == 'P' && callRate && c->bits <= 32 && !c->upHold && c->hold) return c->own ? 2 : 5;
+    if (c->kind == 'S' && callRate && c->bits <= 32) return 4;
     if (c->kind == 'Z' && callRate && c->bits <= 32) return 3;
     if (c->kind == 'R' && c->rate > 24000) return 1;
     return 0;
@@ -221,18 +300,18 @@ static int tc_pick_tick(tc_pick *p, tc_cand *c, int n, float injected) {
         int t = tc_tier(&c[i]); if (!t) continue;
         int better = t > bt || (t == bt && (c[i].kind == 'P' ? c[i].pos < c[best].pos : c[i].peak > c[best].peak));
         if (better) { best = i; bt = t; }
-        if (t == 4 && c[i].peak > lp) { lp = c[i].peak; loud = i; }
+        if (t == 5 && c[i].peak > lp) { lp = c[i].peak; loud = i; }
     }
     int cur = p->sel, ct = (cur >= 0 && cur < n) ? tc_tier(&c[cur]) : 0;
     if (bt == 0) { p->sel = -1; p->wait = 0; return -1; }
     if (ct >= bt) {
         p->wait = 0;
         // the chosen one stays silent while a later copy of the caller is clearly talking: move over
-        if (ct == 4 && c[cur].peak >= 0.003f) p->quiet = 0;
-        else if (ct == 4 && loud >= 0 && loud != cur && ++p->quiet >= 5) { p->sel = loud; p->quiet = 0; }
+        if (ct == 5 && c[cur].peak >= 0.003f) p->quiet = 0;
+        else if (ct == 5 && loud >= 0 && loud != cur && ++p->quiet >= 5) { p->sel = loud; p->quiet = 0; }
         return p->sel;
     }
-    int need = bt == 4 ? 0 : bt == 3 ? 2 : 5;                    // give the best kind a moment to show up first
+    int need = bt == 5 ? 0 : bt >= 3 ? 2 : 5;                    // give the best kind a moment to show up first
     if (p->wait++ >= need) { p->sel = best; p->wait = 0; p->quiet = 0; }
     else if (!ct) p->sel = -1;
     return p->sel;

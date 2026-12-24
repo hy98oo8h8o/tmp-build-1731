@@ -10,6 +10,8 @@
 - (void)renewToken;
 - (void)setCallActive:(BOOL)on;
 - (void)setMuted:(BOOL)muted;
+/// "Use this phone's microphone": off by default, saved. Off = in a call this phone neither listens nor plays.
+@property(nonatomic) BOOL ownMic;
 /// Every few seconds: sign of life for the tap, and the off switch file.
 - (void)beat;
 /// The off switch file exists (see AudioTap/Tweak.x).

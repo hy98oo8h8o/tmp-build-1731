@@ -1,4 +1,4 @@
-// ArcRing AudioTap 0.7.0: loaded into mediaserverd on the jailbroken iPhone 5 (iOS 10).
+// ArcRing AudioTap 0.7.1: loaded into mediaserverd on the jailbroken iPhone 5 (iOS 10).
 // During a phone call it sends the caller's voice to the main iPhone over UDP :47496 and puts the main iPhone's voice in
 // place of this phone's microphone.
 //
@@ -35,11 +35,14 @@
 #pragma mark shared state
 
 static volatile int gOn;            // a call is running and the tap may work: the only thing hooks look at outside calls
-static volatile int gReplace;       // the main iPhone is really in this call: its voice replaces this phone's microphone
+static volatile int gReplace;       // the main iPhone's voice is really arriving (this phone's microphone is blocked with or without it)
 static volatile int gMute;          // the main iPhone pressed mute: put silence in, whatever arrives
 static volatile int gSel = -1;      // slot of the one stream that is the caller
 static volatile uint32_t gToken;    // link password from the Bridge app
 static volatile int gOff;
+static volatile int gOwnMic;        // "Use this phone's microphone": only then may this phone's own microphone and earpiece take part
+static volatile int gPass = 1;      // off file: every hook passes everything through
+static tc_cycle gCycle;             // who is who in the call's audio cycle (tap_core.h)
 static volatile uint32_t gLastAny, gLastVoice;   // ms clock of the last packet / voice packet from the main iPhone
 static volatile int gVoiceSeen;     // voice has arrived in this call
 static uint64_t gTicksPerMs = 24000;
@@ -50,9 +53,8 @@ static tc_voice gVoice;
 static tc_down gDown;
 static tc_rs gDownRs;
 static volatile int gDownBusy, gDownSel = -1, gVoiceBusy;
-static volatile uintptr_t gMicOwner;              // the converter that eats the main iPhone's voice (only one may)
-static volatile uint32_t gMicCalls;
-static volatile float gInjPeak;
+static volatile float gInjPeak, gInjLog;
+static volatile uint32_t stBlocked, stOpen;       // mic converter runs that were blocked / let through
 static volatile uint32_t stHello, stVoice, stOut, stDrop;
 
 static uint32_t nowMs(void) { return (uint32_t)(mach_absolute_time() / gTicksPerMs); }
@@ -148,9 +150,6 @@ static void silence(AudioBufferList *bl) {
     if (!bl) return;
     for (UInt32 c = 0; c < bl->mNumberBuffers; c++) if (bl->mBuffers[c].mData) arc_zero(bl->mBuffers[c].mData, bl->mBuffers[c].mDataByteSize);
 }
-// The iPhone 5 cleans its microphone signal by comparing its two microphones: sound that is equally loud in both counts as
-// background noise and is pushed down (log 13:20:24: our voice 0.33 went in, 0.02 came out). So the voice goes into the
-// first (mouth) microphone at full level and only faintly into the second, as in a real call.
 static void putVoice(const AudioStreamBasicDescription *f, AudioBufferList *bl, UInt32 frames) {
     BOOL isFloat = (f->mFormatFlags & kAudioFormatFlagIsFloat) != 0; UInt32 bits = f->mBitsPerChannel;
     BOOL split = (f->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
@@ -163,58 +162,42 @@ static void putVoice(const AudioStreamBasicDescription *f, AudioBufferList *bl, 
         for (int k = 0; k < c; k++) { if (gMute) v[k] = 0; float m = v[k] < 0 ? -v[k] : v[k]; if (m > top) top = m; }
         for (UInt32 b = 0; b < bl->mNumberBuffers; b++) {
             AudioBuffer *buf = &bl->mBuffers[b]; if (!buf->mData) continue;
-            UInt32 chans = split ? 1 : (buf->mNumberChannels ? buf->mNumberChannels : 1), room = buf->mDataByteSize / (bits / 8);
-            for (UInt32 ch = 0; ch < chans; ch++) {
-                float g = (split ? b : ch) == 0 ? 1.0f : 0.16f;
-                for (int k = 0; k < c; k++) {
-                    UInt32 idx = (at + (UInt32)k) * chans + ch; if (idx >= room) break;
-                    float x = v[k] * g;
-                    if (isFloat) ((float *)buf->mData)[idx] = x;
-                    else if (bits == 32) ((int32_t *)buf->mData)[idx] = (int32_t)(x * 2147483000.0f);
-                    else ((int16_t *)buf->mData)[idx] = tc_i16(x);
-                }
-            }
+            tc_put(buf->mData, buf->mDataByteSize, isFloat, (int)bits, split ? 1 : (buf->mNumberChannels ? buf->mNumberChannels : 1), b == 0, at, v, c);
         }
         at += (UInt32)c;
     }
     if (top > gInjPeak) gInjPeak = top;
+    if (top > gInjLog) gInjLog = top;
 }
 
 #pragma mark hooks (realtime audio thread)
 
-// Where we are in the call's audio cycle (see tap_core.h). Only touched by the thread that runs the microphone converter.
-static volatile uintptr_t gIoThread;
-static volatile int gSide, gPos;            // gSide: 0 unknown, 1 our side (microphone), 2 caller's side
-static inline BOOL onIoThread(void) { return gIoThread == (uintptr_t)pthread_self(); }
-
 static OSStatus (*origConvert)(AudioConverterRef, UInt32, const AudioBufferList *, AudioBufferList *);
 static OSStatus hookConvert(AudioConverterRef conv, UInt32 frames, const AudioBufferList *in, AudioBufferList *out) {
     OSStatus r = origConvert(conv, frames, in, out);
-    if (!gOn || r || !out || out->mNumberBuffers == 0) return r;
+    if (gPass || r || !out || out->mNumberBuffers == 0) return r;
     AudioStreamBasicDescription fi = {0}, fo = {0}; UInt32 sz = sizeof(fi);
-    if (AudioConverterGetProperty(conv, kAudioConverterCurrentInputStreamDescription, &sz, &fi)) return r;
+    if (AudioConverterGetProperty(conv, kAudioConverterCurrentInputStreamDescription, &sz, &fi)) goto unknown;
     sz = sizeof(fo);
-    if (AudioConverterGetProperty(conv, kAudioConverterCurrentOutputStreamDescription, &sz, &fo)) return r;
-    BOOL callRate = fo.mSampleRate >= 8000 && fo.mSampleRate <= 24000;
-    if (fi.mChannelsPerFrame == 2 && callRate) {                          // this phone's two microphones at call rate
-        gIoThread = (uintptr_t)pthread_self(); gSide = 1; gPos = 0;
-        int i = slotFor((uintptr_t)conv, 'I');
+    if (AudioConverterGetProperty(conv, kAudioConverterCurrentOutputStreamDescription, &sz, &fo)) goto unknown;
+    if (!(fo.mSampleRate >= 8000 && fo.mSampleRate <= 24000)) return r;       // not a phone call's converter
+    int on = gOn, role, act = tc_on_convert(&gCycle, (uintptr_t)conv, (uintptr_t)pthread_self(), (int)fi.mChannelsPerFrame, (int)fo.mChannelsPerFrame, on, gOwnMic, gMute, &role);
+    if (on && role != TC_OTHER) {                                             // copy first ...
+        int i = slotFor((uintptr_t)conv, role == TC_MIC ? 'I' : 'S');         // I = this phone's microphones, S = caller on the way to the earpiece
         if (i >= 0) { setFormat(i, &fi); tapStream(i, in, frames); }
-        if (gReplace || gMute) {
-            uintptr_t none = 0;
-            if (gMicOwner != (uintptr_t)conv) __atomic_compare_exchange_n(&gMicOwner, &none, (uintptr_t)conv, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-            if (gMicOwner == (uintptr_t)conv && !__atomic_exchange_n(&gVoiceBusy, 1, __ATOMIC_ACQUIRE)) {
-                putVoice(&fo, out, frames); gMicCalls++;
-                __atomic_store_n(&gVoiceBusy, 0, __ATOMIC_RELEASE);
-            } else silence(out);                                          // a second converter must not eat the voice too
-        }
-        i = slotFor((uintptr_t)conv, 'O');
-        if (i >= 0) { setFormat(i, &fo); tapStream(i, out, frames); }
-    } else if (fi.mChannelsPerFrame == 1 && callRate && gReplace && gSide == 2 && onIoThread()) {
-        // the caller's voice on its way to this phone's own earpiece: already copied, so this phone stays quiet
-        int sel = gSel;
-        if (sel >= 0 && slots[sel].kind == 'P') silence(out);
     }
+    if (act == TC_VOICE && !__atomic_exchange_n(&gVoiceBusy, 1, __ATOMIC_ACQUIRE)) {   // ... then replace or blank
+        putVoice(&fo, out, frames);
+        __atomic_store_n(&gVoiceBusy, 0, __ATOMIC_RELEASE);
+    } else if (act != TC_PASS) silence(out);
+    if (on && role == TC_MIC) {
+        if (act == TC_PASS) stOpen++; else stBlocked++;
+        int i = slotFor((uintptr_t)conv, 'O');                                // O = what really goes into the call
+        if (i >= 0) { setFormat(i, &fo); tapStream(i, out, frames); }
+    }
+    return r;
+unknown:                                                                      // cannot tell what this is: on the call's thread rather silent than this room
+    if (gOn && !gOwnMic && gCycle.io == (uintptr_t)pthread_self()) silence(out);
     return r;
 }
 
@@ -222,6 +205,8 @@ static OSStatus (*origProcess)(AudioUnit, AudioUnitRenderActionFlags *, const Au
 static OSStatus hookProcess(AudioUnit unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts, UInt32 frames, AudioBufferList *data) {
     OSStatus r = origProcess(unit, flags, ts, frames, data);
     if (!gOn || r) return r;
+    int up, down, pos, blank = tc_on_process(&gCycle, (uintptr_t)pthread_self(), gOwnMic, &up, &down, &pos);
+    if (blank) silence(data);                                             // first of all: nothing below may skip it
     int i = slotFor((uintptr_t)unit, 'P');
     if (i < 0) return r;
     if (needFormat(i)) {
@@ -229,10 +214,8 @@ static OSStatus hookProcess(AudioUnit unit, AudioUnitRenderActionFlags *flags, c
         if (AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f, &sz)) return r;
         setFormat(i, &f);
     }
-    if (onIoThread()) {
-        if (gSide == 1) slots[i].up++;
-        else if (gSide == 2) { slots[i].pos = gPos++; slots[i].down++; }
-    }
+    if (up) slots[i].up++;
+    if (down) { slots[i].pos = pos; slots[i].down++; }
     tapStream(i, data, frames);
     return r;
 }
@@ -257,18 +240,20 @@ static OSStatus hookProcessMulti(AudioUnit unit, AudioUnitRenderActionFlags *fla
 static OSStatus (*origRender)(AudioUnit, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *);
 static OSStatus hookRender(AudioUnit unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts, UInt32 bus, UInt32 frames, AudioBufferList *data) {
     OSStatus r = origRender(unit, flags, ts, bus, frames, data);
-    if (!gOn || r || bus > 1) return r;
+    if (!gOn || r || bus > 1) return r;                                   // outside calls (ringtone, tones, music): untouched
     int i = slotFor((uintptr_t)unit, bus == 1 ? 'M' : 'R');               // M = microphone bus, R = playback
-    if (i < 0) return r;
-    if (needFormat(i)) {
+    double rate = i >= 0 && !needFormat(i) ? slots[i].rate : 0;
+    if (rate <= 0) {                                                      // new, or no slot left: the rate decides below, so ask
         AudioStreamBasicDescription f = {0}; UInt32 sz = sizeof(f);
         if (AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, bus == 1 ? kAudioUnitScope_Output : kAudioUnitScope_Input, bus, &f, &sz)) return r;
-        setFormat(i, &f);
+        rate = f.mSampleRate;
+        if (i >= 0) setFormat(i, &f);
     }
-    if (gSide && onIoThread() && slots[i].rate <= 24000) { gSide = 2; gPos = 0; }
-    tapStream(i, data, frames);
-    // this phone plays nothing out loud while the main iPhone has the call
-    if (gReplace && bus == 0 && slots[i].rate > 24000) silence(data);
+    tc_on_render(&gCycle, (uintptr_t)pthread_self(), (int)bus, rate >= 8000 && rate <= 24000);
+    if (i >= 0) tapStream(i, data, frames);
+    // This phone plays nothing during a call, or the main iPhone's microphone would pick the caller up again (echo).
+    // After tapStream: copy first, blank second.
+    if (!gOwnMic && bus == 0 && rate > 24000) silence(data);
     return r;
 }
 
@@ -348,7 +333,7 @@ static void *receiver(void *arg) {
             sendto(s, ping, sizeof(ping), MSG_DONTWAIT, (struct sockaddr *)&from, sizeof(from));
         } else if (same && gOn) {
             takeVoice(buf, n);
-            stVoice++; gLastVoice = now; gVoiceSeen = 1; gReplace = 1;
+            stVoice++; gLastVoice = now; gVoiceSeen = 1; if (!gOwnMic) gReplace = 1;
         }
     }
     return NULL;
@@ -389,7 +374,7 @@ static void *sender(void *arg) {
 
 static dispatch_queue_t ctl;
 static dispatch_source_t ctlTimer;
-static int tokCall = -1, tokToken = -1, tokOff = -1, tokAwake = -1;
+static int tokCall = -1, tokToken = -1, tokOff = -1, tokAwake = -1, tokOwnMic = -1;
 static tc_cand cands[MAXS];
 static tc_pick pick;
 static id awake; static int awakePid;
@@ -446,6 +431,11 @@ static void chooseCaller(uint32_t now) {
 
 static void logLine(void) {
     static uint32_t under, skips, over;
+    float room = 0, sent = 0;                                  // the proof for a test call, once a second
+    for (int i = 0; i < nslots; i++) if (slots[i].state == 2) { if (slots[i].kind == 'I' && slots[i].logPeak > room) room = slots[i].logPeak; if (slots[i].kind == 'O' && slots[i].logPeak > sent) sent = slots[i].logPeak; }
+    NSLog(@"[ArcRingTap] own mic blocked: %@ (blocked %u, let through %u) | main voice level going in: %.2f | total into the call: %.2f | this room (not sent): %.2f%@",
+        gOwnMic || stOpen ? @"NO" : @"YES", stBlocked, stOpen, gInjLog, sent, room, stBlocked + stOpen ? @"" : @" | no mic converter seen");
+    stBlocked = stOpen = 0; gInjLog = 0;
     NSMutableString *line = [NSMutableString stringWithFormat:@"[ArcRingTap] main=%d replace=%d mute=%d hello %u voice-in %u caller-out %u drop %u | wait %u ms cushion %u gap %u jump %u full %u | caller=%d |",
         haveMain && since(nowMs(), gLastAny) < 3000, gReplace, gMute, stHello, stVoice, stOut, stDrop,
         (unsigned)((TC_LOAD(&gVoice.head) - TC_LOAD(&gVoice.tail)) / 16), (unsigned)(gVoice.cushion / 16),
@@ -465,6 +455,9 @@ static void control(void) {
     if (!n++ || now - lastFile > 1500) { lastFile = now; file = offFile(); holdAwake(); }
     int off = file || stateOf(tokOff) != 0;
     if (off != gOff) { gOff = off; NSLog(@"[ArcRingTap] %@", off ? @"OFF (switch file found)" : @"on again"); holdAwake(); }
+    gPass = off;
+    int own = stateOf(tokOwnMic) == 1;                         // anything else, also "the app has not said yet", means blocked
+    if (own != gOwnMic) { gOwnMic = own; NSLog(@"[ArcRingTap] this phone's own microphone and earpiece: %@", own ? @"ALLOWED (switch)" : @"blocked"); }
     gToken = (uint32_t)stateOf(tokToken);
     uint64_t call = off ? 0 : stateOf(tokCall);                // bit 0 = call audio wanted, bit 1 = muted
     int on = (int)(call & 1);
@@ -472,7 +465,8 @@ static void control(void) {
     if (on && beatMs && since(now, beatMs) > 120000 && since(now, gLastAny) > 120000) on = 0;
     gMute = (call & 2) != 0;
     if (on && !gOn) {
-        gVoiceSeen = 0; gReplace = 0; gSel = -1; gMicOwner = 0; gSide = 0; gInjPeak = 0; gDownSel = -1;
+        gVoiceSeen = 0; gReplace = 0; gSel = -1; gInjPeak = gInjLog = 0; gDownSel = -1; stBlocked = stOpen = 0;
+        tc_cycle_reset(&gCycle);
         tc_pick_reset(&pick); for (int i = 0; i < MAXS; i++) cands[i].used = 0;
         tc_voice_flush(&gVoice);                               // nothing of the previous call may be heard in this one
         lastPick = lastLog = now;
@@ -483,12 +477,11 @@ static void control(void) {
         setTimer(NO); NSLog(@"[ArcRingTap] call audio off");
     }
     if (!on) return;
-    // Your voice replaces this phone's microphone only while the main iPhone is really in the call: voice in the last
-    // 1.5 s, or it has spoken in this call and still says hello (a short gap is silence, not this phone's room).
-    BOOL live = gVoiceSeen && (since(now, gLastVoice) < 1500 || since(now, gLastAny) < 5000);
-    if (live != (gReplace != 0)) { gReplace = live; if (!live) tc_voice_flush(&gVoice); NSLog(@"[ArcRingTap] microphone: %@", live ? @"main iPhone" : @"this phone"); }
-    static uint32_t lastMicCalls, micIdle;                     // the converter that took the voice is gone: let the next one take over
-    if (gMicCalls != lastMicCalls) { lastMicCalls = gMicCalls; micIdle = 0; } else if (gMicOwner && ++micIdle >= 3) { gMicOwner = 0; micIdle = 0; }
+    // Is the main iPhone's voice arriving? Only for the log and to empty the buffer when it stops: this phone's own
+    // microphone stays blocked either way.
+    BOOL live = !own && gVoiceSeen && (since(now, gLastVoice) < 1500 || since(now, gLastAny) < 5000);
+    if (live != (gReplace != 0)) { gReplace = live; if (!live) tc_voice_flush(&gVoice); NSLog(@"[ArcRingTap] microphone: %@", own ? @"this phone (switch)" : live ? @"main iPhone" : @"silence"); }
+    static uint32_t lastTick; if (now - lastTick >= 95) { lastTick = now; tc_cycle_tick(&gCycle); }
     if (now - lastPick >= 190) { lastPick = now; chooseCaller(now); }
     if (now - lastLog >= 1000) { lastLog = now; logLine(); }
 }
@@ -528,11 +521,12 @@ static BOOL crashLoop(void) {
         notify_register_check("com.arcring.call", &tokCall);
         notify_register_check("com.arcring.tapoff", &tokOff);
         notify_register_check("com.arcring.awake", &tokAwake);
+        notify_register_check("com.arcring.ownmic", &tokOwnMic);
         ctlTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, ctl);
         dispatch_source_set_event_handler(ctlTimer, ^{ @autoreleasepool { control(); } });
         setTimer(NO); dispatch_resume(ctlTimer);
-        const char *names[] = { "com.arcring.token", "com.arcring.call", "com.arcring.tapoff" };
-        for (int i = 0; i < 3; i++) { int t; notify_register_dispatch(names[i], &t, ctl, ^(int tok) { @autoreleasepool { control(); } }); }
+        const char *names[] = { "com.arcring.token", "com.arcring.call", "com.arcring.tapoff", "com.arcring.ownmic" };
+        for (int i = 0; i < 4; i++) { int t; notify_register_dispatch(names[i], &t, ctl, ^(int tok) { @autoreleasepool { control(); } }); }
 
         pthread_t a, b;
         pthread_create(&a, NULL, receiver, NULL); pthread_create(&b, NULL, sender, NULL);
@@ -541,6 +535,6 @@ static BOOL crashLoop(void) {
         MSHookFunction((void *)AudioUnitProcess, (void *)hookProcess, (void **)&origProcess);
         MSHookFunction((void *)AudioUnitRender, (void *)hookRender, (void **)&origRender);
         MSHookFunction((void *)AudioUnitProcessMultiple, (void *)hookProcessMulti, (void **)&origProcessMulti);
-        NSLog(@"[ArcRingTap] 0.7.0 loaded");
+        NSLog(@"[ArcRingTap] 0.7.1 loaded");
     }
 }

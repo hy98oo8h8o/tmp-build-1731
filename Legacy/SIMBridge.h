@@ -19,6 +19,11 @@
 - (void)sendSMS:(NSString *)text to:(NSString *)number done:(void (^)(NSString *status))done;
 /// Report every call that is up right now (after the main iPhone reconnects).
 - (void)resendCurrentCalls;
+/// Codes: a text (SMS) with a verification code is passed on unchanged as an iMessage to this email address, so
+/// that Messages on the main iPhone offers it. nil or "" = off (the default). Only
+/// when iMessage is already active with this SIM's own number; it is never switched on from here. Never as an SMS. Returns a plain sentence,
+/// or nil when the address is not an email address (the old one then stays).
+- (NSString *)setCodesAddress:(NSString *)address requestID:(NSString *)requestID;
 /// The call that this "dial" started is still there (or about to show up).
 - (BOOL)isDialUp:(NSString *)requestID;
 /// Send the texts again that the main iPhone has not confirmed.

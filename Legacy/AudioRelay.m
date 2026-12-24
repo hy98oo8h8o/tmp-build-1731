@@ -12,7 +12,7 @@ static const uint16_t kAudioPort = 47496;                        // held by the 
 
 @interface AudioRelay ()
 @property(nonatomic) uint32_t token;
-@property(nonatomic) int callTok, tokenTok, offTok, awakeTok;
+@property(nonatomic) int callTok, tokenTok, offTok, awakeTok, ownTok;
 @property(nonatomic) uint64_t published;
 @property(nonatomic) BOOL call, muted;
 @property(nonatomic) uint32_t beats;
@@ -27,6 +27,7 @@ static const uint16_t kAudioPort = 47496;                        // held by the 
     notify_register_check("com.arcring.token", &t); self.tokenTok = t; t = -1;
     notify_register_check("com.arcring.tapoff", &t); self.offTok = t; t = -1;
     notify_register_check("com.arcring.awake", &t); self.awakeTok = t;
+    t = -1; notify_register_check("com.arcring.ownmic", &t); self.ownTok = t; [self publishOwnMic];
     // kept over restarts, so the voice goes on when this app has to restart in the middle of a call
     self.token = (uint32_t)[[[NSUserDefaults standardUserDefaults] objectForKey:@"audioToken"] unsignedIntValue];
     if (self.token) [self publishToken]; else [self renewToken];
@@ -42,6 +43,10 @@ static const uint16_t kAudioPort = 47496;                        // held by the 
     [self publishToken];
 }
 - (void)publishToken { notify_set_state(self.tokenTok, self.token); notify_post("com.arcring.token"); }
+
+- (BOOL)ownMic { return [[NSUserDefaults standardUserDefaults] boolForKey:@"useOwnMic"]; }
+- (void)setOwnMic:(BOOL)on { [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"useOwnMic"]; [self publishOwnMic]; }
+- (void)publishOwnMic { notify_set_state(self.ownTok, self.ownMic ? 1 : 0); notify_post("com.arcring.ownmic"); }
 
 + (BOOL)switchedOff { return access("/var/mobile/arcring-tap-off", F_OK) == 0 || access("/var/mobile/Media/arcring-tap-off", F_OK) == 0; }
 

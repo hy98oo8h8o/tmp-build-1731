@@ -124,6 +124,7 @@ static CBUUID *BridgeUUID(unsigned suffix) {
 @property(nonatomic, strong) NSData *silence;
 @property(nonatomic, strong) TCPLink *tcp;
 @property(nonatomic, strong) WakeBeacon *beacon;
+@property(nonatomic, strong) UISwitch *micSwitch;
 @property(nonatomic) unsigned waitingClient;                    // a Wi-Fi connection that waits for GO, 0 = none
 @property(nonatomic, copy) NSString *waitingKey;
 @property(nonatomic) BOOL bleApproved;                          // the Bluetooth peer is the main iPhone
@@ -193,8 +194,16 @@ static CBUUID *BridgeUUID(unsigned suffix) {
     [self.go.heightAnchor constraintEqualToConstant:220].active = YES;
     [self.go addTarget:self action:@selector(goPressed) forControlEvents:UIControlEventTouchUpInside];
     title.textAlignment = NSTextAlignmentCenter;
+    UILabel *micLabel = [UILabel new];
+    micLabel.text = @"Use this phone's microphone"; micLabel.textColor = UIColor.whiteColor; micLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    micLabel.adjustsFontSizeToFitWidth = YES;
+    self.micSwitch = [UISwitch new];
+    self.micSwitch.accessibilityLabel = @"Use this phone's microphone and earpiece in calls";
+    [self.micSwitch addTarget:self action:@selector(micChanged) forControlEvents:UIControlEventValueChanged];
+    UIStackView *micRow = [[UIStackView alloc] initWithArrangedSubviews:@[micLabel, self.micSwitch]];
+    micRow.spacing = 16; micRow.alignment = UIStackViewAlignmentCenter;
     self.status.textAlignment = NSTextAlignmentCenter;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.go, self.status]];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, self.go, self.status, micRow]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.alignment = UIStackViewAlignmentCenter;
     stack.spacing = 36;
@@ -225,6 +234,7 @@ static CBUUID *BridgeUUID(unsigned suffix) {
     __weak typeof(self) weakSelf = self;
     self.audio = [AudioRelay new];
     [self.audio start];
+    self.micSwitch.on = self.audio.ownMic;
     self.sim.emit = ^(NSDictionary *packet) {
         NSString *type = packet[@"type"];
         [weakSelf enqueue:packet];
@@ -257,10 +267,15 @@ static CBUUID *BridgeUUID(unsigned suffix) {
     [self.go setTitleColor:on ? UIColor.whiteColor : UIColor.blackColor forState:UIControlStateNormal];
     self.status.text = on ? (self.waitingClient ? @"Connected · another iPhone wants to connect, tap GO to choose" : @"Connected · bridge running")
         : waiting ? @"Your iPhone wants to connect · tap GO" : @"Waiting for your iPhone (Wi-Fi or hotspot)";
+    self.status.text = [self.status.text stringByAppendingString:AudioRelay.switchedOff ? @"\nOff file found: calls run on this phone itself"
+        : self.audio.ownMic ? @"\nCalls use THIS phone's microphone, not your iPhone's" : @"\nIn calls this phone is silent and does not listen"];
 }
+
+- (void)micChanged { self.audio.ownMic = self.micSwitch.on; [self showLink]; }
 
 - (void)everyFiveSeconds {
     [self.audio beat];
+    static int was = -1; int off = AudioRelay.switchedOff; if (off != was) { was = off; [self showLink]; }
     // joined another Wi-Fi, hotspot switched on or off: tell the main iPhone now, not in half a minute
     NSString *endpoint = [self.audio endpoint];
     if (endpoint && ![endpoint isEqual:self.lastEndpoint]) [self sendAudioEndpoint];
@@ -544,7 +559,10 @@ static CBUUID *BridgeUUID(unsigned suffix) {
 - (void)approveClient:(unsigned)client key:(NSString *)key {
     if (!key || ![self.tcp approve:client]) return;              // gone in the meantime
     NSUserDefaults *store = [NSUserDefaults standardUserDefaults];
-    if (![[store stringForKey:@"approvedWiFiKey"] isEqual:key]) { [store setObject:key forKey:@"approvedWiFiKey"]; [self.audio renewToken]; }
+    if (![[store stringForKey:@"approvedWiFiKey"] isEqual:key]) {
+        [store setObject:key forKey:@"approvedWiFiKey"]; [self.audio renewToken];
+        [self.sim setCodesAddress:nil requestID:nil];            // another iPhone, maybe another owner: it has to ask for codes itself
+    }
     if (self.waitingClient == client) { self.waitingClient = 0; self.waitingKey = nil; }
     [self showLink];
     [self.tcp send:self.hello];
@@ -713,6 +731,12 @@ static CBUUID *BridgeUUID(unsigned suffix) {
     }
     // "I have it": a text that came in, or the result of one that went out
     if ([type isEqual:@"sms_received"]) { if (![self.sim confirmText:idValue]) [self.jobs seen:idValue]; return; }
+    if ([type isEqual:@"codes_to"]) {                            // where codes go as iMessage; "" = nowhere
+        NSString *address = packet[@"body"];
+        NSString *answer = [address isKindOfClass:NSString.class] ? [self.sim setCodesAddress:address requestID:idValue] : nil;
+        [self enqueue:@{@"type": @"codes_status", @"id": idValue, @"body": answer ?: @"Use the email address where your iPhone receives iMessages, not a phone number."}];
+        return;
+    }
     NSDictionary *before = [self.jobs job:idValue];
     if ([type isEqual:@"sms_query"]) {
         if ([before[@"sms"] boolValue]) [self enqueue:@{@"type": @"sms_status", @"id": idValue, @"body": before[@"status"]}];
