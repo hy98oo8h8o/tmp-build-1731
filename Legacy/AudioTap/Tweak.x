@@ -181,6 +181,7 @@ static OSStatus hookConvert(AudioConverterRef conv, UInt32 frames, const AudioBu
     sz = sizeof(fo);
     if (AudioConverterGetProperty(conv, kAudioConverterCurrentOutputStreamDescription, &sz, &fo)) goto unknown;
     if (!(fo.mSampleRate >= 8000 && fo.mSampleRate <= 24000)) return r;       // not a phone call's converter
+    if (!gOn && fo.mSampleRate != 8000 && fo.mSampleRate != 16000) return r;  // no call known here: leave every other sound alone
     int on = gOn, role, act = tc_on_convert(&gCycle, (uintptr_t)conv, (uintptr_t)pthread_self(), (int)fi.mChannelsPerFrame, (int)fo.mChannelsPerFrame, on, gOwnMic, gMute, &role);
     if (on && role != TC_OTHER) {                                             // copy first ...
         int i = slotFor((uintptr_t)conv, role == TC_MIC ? 'I' : 'S');         // I = this phone's microphones, S = caller on the way to the earpiece
