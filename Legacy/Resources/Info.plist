@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIconFiles</key>
+	<array><string>Icon-60</string><string>Icon-40</string><string>Icon-29</string><string>Icon-76</string></array>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array><string>Icon-60</string><string>Icon-40</string><string>Icon-29</string></array>
+		</dict>
+	</dict>
+  <key>CFBundleIdentifier</key><string>com.example.arcring.legacy</string>
+  <key>CFBundleName</key><string>ArcRingLegacy</string>
+  <key>CFBundleDisplayName</key><string>ArcRing Bridge</string>
+  <key>CFBundleExecutable</key><string>ArcRingLegacy</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.8.0</string>
+  <key>CFBundleVersion</key><string>14</string>
+  <key>MinimumOSVersion</key><string>10.0</string>
+  <key>LSRequiresIPhoneOS</key><true/>
+  <key>NSBluetoothPeripheralUsageDescription</key><string>Connect ArcRing to your newer iPhone for relay tests.</string>
+  <key>NSContactsUsageDescription</key><string>Show the contacts of this phone in ArcRing on your paired iPhone.</string>
+  <key>UIBackgroundModes</key><array><string>bluetooth-peripheral</string><string>audio</string><string>voip</string><string>continuous</string><string>unboundedTaskCompletion</string></array>
+</dict>
+</plist>

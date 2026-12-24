@@ -1,0 +1,14 @@
+name: compile
+on: { push: { branches: [next], paths: ['Sources/**', 'project.yml', '.github/workflows/compile.yml'] } }
+permissions: { contents: read }
+concurrency: { group: compile, cancel-in-progress: true }
+jobs:
+  compile:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew install xcodegen >/dev/null; xcodegen generate
+          xcodebuild build -project ArcRing.xcodeproj -scheme ArcRing -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO > b.log 2>&1; c=$?
+          grep -E "error:" b.log | sort -u | sed "s#$PWD/##" | head -80; tail -3 b.log; exit $c

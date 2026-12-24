@@ -1,0 +1,46 @@
+name: Build SIM phone package on Linux
+on:
+  workflow_dispatch:
+  push:
+    branches: [next]
+jobs:
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Theos (iOS toolchain, armv7, iOS 10.3 SDK)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fakeroot rsync perl unzip xz-utils libtinfo6 libncurses6 dpkg-dev >/dev/null
+          git clone -q --recurse-submodules --depth 1 https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          mkdir -p "$RUNNER_TEMP/theos/toolchain" "$RUNNER_TEMP/theos/sdks"
+          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/download/main-update_3-eabca92/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$RUNNER_TEMP/theos/toolchain"
+          curl -fsSL https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS10.3.sdk.tar.xz | tar -xJ -C "$RUNNER_TEMP/theos/sdks"
+          curl -fsSL -o /tmp/ldid https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 && sudo install -m755 /tmp/ldid /usr/local/bin/ldid
+          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
+      - name: Build and check the package
+        working-directory: Legacy
+        run: |
+          set -euo pipefail
+          chmod 0755 layout/DEBIAN/*
+          make package FINALPACKAGE=1 THEOS_USE_MODULES=0 ArcRingLegacy_LDFLAGS= ArcRingAudioTap_LDFLAGS= arcring-audiorestart_LDFLAGS= arcring-keeper_LDFLAGS=
+          cp packages/*.deb ArcRing-iPhone5.deb
+          dpkg-deb --info ArcRing-iPhone5.deb
+          d="$RUNNER_TEMP/legacy"; dpkg-deb -x ArcRing-iPhone5.deb "$d"
+          app="$d/Applications/ArcRingLegacy.app"
+          file "$app/ArcRingLegacy" | grep -q arm
+          test -f "$d/Library/MobileSubstrate/DynamicLibraries/ArcRingAudioTap.dylib"
+          test -f "$d/Library/MobileSubstrate/DynamicLibraries/ArcRingAudioTap.plist"
+          test -f "$d/usr/libexec/arcring-audiorestart"
+          test -f "$d/usr/libexec/arcring-keeper"
+          test -f "$d/Library/LaunchDaemons/com.example.arcring.keeper.plist"
+          ldid -e "$d/usr/libexec/arcring-keeper" | grep -q launchapplications
+          dpkg-deb -c ArcRing-iPhone5.deb
+          ldid -e "$app/ArcRingLegacy" | grep -q callservicesd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArcRing-iPhone5
+          path: Legacy/ArcRing-iPhone5.deb
+          if-no-files-found: error

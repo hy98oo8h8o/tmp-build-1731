@@ -1,0 +1,7 @@
+"NSBluetoothAlwaysUsageDescription" = "وقتی وای‌فای و هات‌اسپات نباشد، ArcRing می‌تواند با بلوتوث به گوشی سیم‌کارت برسد.";
+"NSContactsUsageDescription" = "ArcRing از مخاطبین شما نام تماس‌گیرنده را نشان می‌دهد و شماره‌ها را پیدا می‌کند.";
+"NSMicrophoneUsageDescription" = "در تماس، صدای شما به گوشی سیم‌کارت فرستاده می‌شود.";
+"NSLocalNetworkUsageDescription" = "ArcRing گوشی سیم‌کارت را روی وای‌فای یا هات‌اسپات آن پیدا می‌کند. تماس، صدا و پیام از همین راه می‌روند.";
+"NSLocationWhenInUseUsageDescription" = "فقط برای کلید آزمایشی «بیدار شدن ArcRing با زنگ گوشی سیم‌کارت». iOS سیگنال بلوتوث آن گوشی را موقعیت حساب می‌کند. ArcRing جای شما را نمی‌خواند و نگه نمی‌دارد.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "«همیشه» یعنی iOS می‌تواند وقتی گوشی سیم‌کارت زنگ می‌خورد ArcRing بسته را باز کند. فقط به سیگنال بلوتوث آن گوشی گوش می‌دهد و جای شما را نمی‌خواند و نگه نمی‌دارد.";
+"NSFaceIDUsageDescription" = "برای باز کردن قفل ArcRing.";

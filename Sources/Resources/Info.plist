@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>fa</string>
+	</array>
+	<key>CFBundleDisplayName</key>
+	<string>ArcRing</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.example.PhoneRelay</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>ArcRing</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.11.0</string>
+	<key>CFBundleVersion</key>
+	<string>40</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>ArcRing can use Bluetooth to reach your SIM phone when Wi-Fi and its hotspot are not available.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>ArcRing uses your contacts to show caller names and find phone numbers on this iPhone.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Only for the app lock in Settings: Face ID opens your texts and calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Your voice is sent to the SIM phone during calls.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_arcring._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>ArcRing finds your SIM phone on Wi-Fi or its Personal Hotspot. Calls, call voice and texts travel over that link.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Only for the experimental switch "Wake ArcRing when the SIM phone rings". iOS counts the SIM phone's Bluetooth signal as location. ArcRing does not read or store where you are.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>"Always" lets iOS start ArcRing when the SIM phone rings and ArcRing is closed. It only listens for your SIM phone's Bluetooth signal. ArcRing does not read or store where you are.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>audio</string>
+		<string>voip</string>
+		<string>location</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
+</dict>
+</plist>
