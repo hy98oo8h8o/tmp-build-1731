@@ -243,6 +243,10 @@ final class ArcRingE2E: XCTestCase {
         for (i, name) in ["Midnight", "Racing Red", "Brushed Silver", "Deep Sea", "Black Cherry", "Champagne", "Emerald Night", "Titanium", "Royal Violet", "Porcelain"].enumerated() {
             openLook()
             let swatch = app.buttons[name].firstMatch
+            for _ in 0..<5 where swatch.exists && !(swatch.frame.minX >= 0 && swatch.frame.maxX <= app.frame.width) {
+                let y = swatch.frame.midY / app.frame.height, left = swatch.frame.minX < 0
+                at(left ? 0.25 : 0.75, y).press(forDuration: 0.05, thenDragTo: at(left ? 0.75 : 0.25, y)); Thread.sleep(forTimeInterval: 0.8)
+            }
             if swatch.exists { swatch.tap() }
             Thread.sleep(forTimeInterval: 1); if i == 0 { shot("40-looks") }
             let use = app.buttons["Use this look"].firstMatch

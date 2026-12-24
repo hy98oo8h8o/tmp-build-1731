@@ -96,10 +96,10 @@ struct IncomingCallView: View {
                 keypadControls(size: size)
             } else {
                 Spacer(minLength: 8)
-                if session.live, session.connected {
-                    // Moves with the two voices, and only with them.
-                    SilverLine(mode: .voices, muted: session.muted).frame(height: small ? 40 : 76).padding(.horizontal, -24)
-                    Spacer(minLength: 8)
+                if session.live {
+                    VoiceSilk(color: PersonTile.light(session.name(of: call)), waiting: !session.connected, muted: session.muted)
+                        .frame(minHeight: 24, idealHeight: small ? 60 : 150, maxHeight: small ? 60 : 150).padding(.horizontal, -24)
+                    Spacer(minLength: 4)
                 }
                 if session.ringing { ringingControls(call, width: size.width - 48, small: small) }
                 else if session.live { connectedControls(call, small: small) }

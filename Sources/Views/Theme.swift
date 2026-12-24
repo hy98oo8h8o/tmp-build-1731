@@ -266,6 +266,14 @@ struct PersonTile: View {
     /// The colour behind a call with this person. Black and silver people get the quiet grey of the glass.
     @MainActor static func shade(_ name: String) -> Color { ArcLooks.shared.colorfulPeople ? colours[place(name, colours.count)].top : ArcRingPalette.raised }
 
+    /// The same colour as light: for the silk on the call screen.
+    @MainActor static func light(_ name: String) -> Color {
+        guard ArcLooks.shared.colorfulPeople else { return ArcRingPalette.silver }
+        var hue: CGFloat = 0, full: CGFloat = 0, bright: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(shade(name)).getHue(&hue, saturation: &full, brightness: &bright, alpha: &alpha)
+        return Color(hue: hue, saturation: min(0.62, full), brightness: 1)
+    }
+
     private var initials: String {
         NameLetter.initials(name).joined(separator: "\u{200C}")          // keeps two Persian letters apart
     }
