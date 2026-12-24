@@ -1,0 +1,22 @@
+import Foundation
+var count = 0, wrong = 0
+func check(_ name: String, _ ok: Bool) { count += 1; if !ok { wrong += 1; print("WRONG", name) } }
+let ad = "جشنواره بزرگ پاییزی شروع شد! تا ۵۰ درصد تخفیف روی همه محصولات، فقط تا پایان هفته. برای خرید وارد سایت شوید https://example.com/a لغو۱۱"
+let a = TextPreview.short(ad)
+check("ad is cut", a != nil && a!.count <= 61 && a!.hasSuffix("…") && ad.hasPrefix(String(a!.dropLast())))
+check("no cut word", ad.split(separator: " ").contains { $0.hasPrefix(String(a!.dropLast().split(separator: " ").last!)) && $0.count - a!.dropLast().split(separator: " ").last!.count <= 1 })
+check("short stays", TextPreview.short("Hello from the test") == nil && TextPreview.line("Hello\n\nfrom") == "Hello from")
+check("exactly 60", TextPreview.short(String(repeating: "a", count: 60)) == nil)
+check("one long word", TextPreview.short(String(repeating: "a", count: 300)) == String(repeating: "a", count: 60) + "…")
+check("empty", TextPreview.line("") == "" && TextPreview.line(" \n ") == "")
+check("only dots", TextPreview.short(String(repeating: ".", count: 90)) == String(repeating: ".", count: 60) + "…")
+check("emoji whole", TextPreview.short(String(repeating: "👨‍👩‍👧", count: 70)) == String(repeating: "👨‍👩‍👧", count: 60) + "…")
+let bits = ["سلام", "sale", "۵۰٪", "،", "https://example.com/x", "\n", "👋", "a", "تخفیف‌ها", "."]
+var seed: UInt64 = 7
+for n in 0..<10_000 {
+    var t = ""; seed = seed &* 6364136223846793005 &+ 1442695040888963407
+    for k in 0..<(n % 40) { t += bits[Int((seed >> 20 &+ UInt64(k * k + k)) % 10)] + (k % 3 == 0 ? "" : " "); seed = seed &* 6364136223846793005 &+ 1442695040888963407 }
+    let l = TextPreview.line(t); let whole = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    check("random \(n)", l.count <= 61 && !l.contains("\n") && (l == whole || (l.hasSuffix("…") && whole.hasPrefix(String(l.dropLast())))))
+}
+print(count, "preview checks,", wrong, "wrong"); exit(wrong == 0 ? 0 : 1)

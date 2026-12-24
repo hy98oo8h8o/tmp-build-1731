@@ -233,6 +233,9 @@ struct ContactCard: View {
     @State private var problem: String?
     @State private var asksDelete = false
     @State private var deleting = false
+    @State private var noting = false
+    @State private var note = ""
+    @ObservedObject private var extras = ArcExtras.shared
 
     private var name: String { bridge.shownName(entry.number, fallback: entry.name) }
     private var dialable: Bool { !PhoneEntry.digits(entry.number).isEmpty }
@@ -254,6 +257,9 @@ struct ContactCard: View {
                     .padding(.top, 16).accessibilityAddTraits(.isHeader)
                 if dialable {
                     Text(ltr(PhoneNumbers.pretty(entry.number))).font(.arcBig(26)).foregroundStyle(ArcRingPalette.textOnPage).textSelection(.enabled).padding(.top, 2)
+                }
+                if case let about = extras.note(entry.number), !about.isEmpty {
+                    Text(about).font(.arc(.body)).foregroundStyle(ArcRingPalette.textOnPage).padding(.top, 10)
                 }
                 if let line = origin(info) {
                     Text(line).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.top, 4)
@@ -287,6 +293,11 @@ struct ContactCard: View {
         .sheet(isPresented: $editing) {
             ContactEditor(bridge: bridge, sim: sim, mode: info?.source == .simPhone ? .edit(name: name, number: entry.number) : .new(number: entry.number)).arcSurroundings()
         }
+        .alert(L("Note about %@", name), isPresented: $noting) {
+            TextField(L("Note"), text: $note)
+            Button(L("Save")) { extras.setNote(note, for: entry.number) }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: { Text(L("Only on this iPhone. You also see it when this person calls.")) }
         .alert(L("Name in ArcRing"), isPresented: $renaming) {
             TextField(L("Name"), text: $replacement)
             Button(L("Save")) { bridge.renameContact(entry.number, name: replacement.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -332,6 +343,9 @@ struct ContactCard: View {
         } else {
             row("Name in ArcRing") { replacement = name; renaming = true }
         }
+        row(extras.isFavorite(entry.number) ? "Remove from favorites" : "Add to favorites") { extras.toggleFavorite(entry.number); Haptic.tap() }
+        row(extras.note(entry.number).isEmpty ? "Add a note" : "Change the note") { note = extras.note(entry.number); noting = true }
+        row(extras.isMuted(entry.number) ? "Unmute texts" : "Mute texts") { extras.toggleMuted(entry.number); Haptic.tap() }
         row("Copy number") { UIPasteboard.general.string = entry.dialableNumber; Haptic.tap() }
         let blocked = bridge.isBlocked(entry.number)
         row(blocked ? "Unblock in ArcRing" : "Block in ArcRing", red: !blocked) { bridge.toggleBlocked(entry.number) }

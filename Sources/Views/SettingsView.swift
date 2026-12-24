@@ -7,6 +7,7 @@ struct SettingsView: View {
     @ObservedObject private var lock = AppLock.shared
     @ObservedObject private var sounds = ArcSounds.shared
     @ObservedObject private var language = ArcLanguage.shared
+    @AppStorage(TextPreview.key) private var previewLength = 60
     @State private var problem: String?
 
     init(bridge: BluetoothBridgeService, sim: SimFeatures) {
@@ -35,7 +36,20 @@ struct SettingsView: View {
                             Button(L("Look around with a sample phone")) { problem = bridge.startSample() }
                         }
                     }
+                    Section(header: FormHeader("Handy")) {
+                        NavigationLink(L("Calls and texts in numbers")) { InsightsPage(bridge: bridge, sim: sim) }
+                        NavigationLink(L("Latest codes")) { LatestCodesPage(bridge: bridge) }
+                        NavigationLink(L("Saved texts")) { SavedTextsPage(bridge: bridge) }
+                        NavigationLink(L("Reminders")) { RemindersPage() }
+                    }
                     Section(header: FormHeader("Texts")) {
+                        Picker(L("Show of each text"), selection: $previewLength) {
+                            Text(L("First words")).tag(60)
+                            Text(L("A bit more")).tag(140)
+                            Text(L("Everything")).tag(100_000)
+                        }
+                        NavigationLink(L("Quick replies")) { QuickRepliesPage() }
+                        NavigationLink(L("Quiet times")) { QuietPage(bridge: bridge) }
                         NavigationLink(L("Codes")) { CodesPage(bridge: bridge) }
                         switchRow("Sounds for sent and received texts", isOn: $sounds.messageSounds)
                     }

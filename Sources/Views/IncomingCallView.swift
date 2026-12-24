@@ -46,8 +46,8 @@ struct IncomingCallView: View {
         .onChange(of: session.answering) { _, _ in quickReplies = false; drag = 0 }
         .onChange(of: session.connected) { _, _ in quickReplies = false; drag = 0 }
         .confirmationDialog(L("Reply with a message"), isPresented: $quickReplies, titleVisibility: .visible) {
-            ForEach(["Can't talk right now.", "I'll call you back.", "On my way.", "Text me please."], id: \.self) { text in
-                Button(L(text)) { quickReply(L(text)) }
+            ForEach(Array(ArcExtras.shared.replies.prefix(8).enumerated()), id: \.offset) { _, text in
+                Button(text) { quickReply(text) }
             }
             Button(L("Cancel"), role: .cancel) {}
         }
@@ -138,6 +138,9 @@ struct IncomingCallView: View {
             if session.live, bridge.switchingCalls { Text(L("Changing calls…")).foregroundStyle(ArcRingPalette.secondaryOnGlass) }
             if session.live, !bridge.isConnected {
                 Text(L("Link to the SIM phone lost. Reconnecting…")).foregroundStyle(ArcRingPalette.redOnGlass)
+            }
+            if !short, let call = session.call, !AppLock.shared.isLocked, case let about = ArcExtras.shared.note(call.callerNumber), !about.isEmpty {
+                Text(about).foregroundStyle(ArcRingPalette.textOnGlass).lineLimit(2)
             }
             if !session.note.isEmpty { Text(session.note).foregroundStyle(ArcRingPalette.textOnGlass) }
             if session.live, session.connected, !short, AVAudioApplication.shared.recordPermission == .denied {
@@ -336,7 +339,7 @@ struct IncomingCallView: View {
         content.title = L("Call back %@", session.name(of: call))
         content.body = call.callerNumber
         content.sound = .default
-        content.userInfo = ["call": call.id]
+        content.userInfo = ["call": call.id, "at": Date().addingTimeInterval(3600).timeIntervalSince1970]
         let request = UNNotificationRequest(identifier: "remind-\(call.id)", content: content,
                                             trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false))
         Task { @MainActor in

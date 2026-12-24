@@ -1,0 +1,27 @@
+import Foundation
+struct PhoneEntry: Codable, Sendable { let name: String; let number: String }
+var count = 0, wrong = 0
+func check(_ name: String, _ ok: Bool) { count += 1; if !ok { wrong += 1; print("WRONG", name) } }
+let texts: [(String, String, Bool)] = [
+    ("10001234", "جشنواره بزرگ! ۵۰٪ تخفیف همه محصولات. لغو۱۱", true), ("Digikala", "فروش ویژه پاییز با تخفیف", true), ("2000", "سلام، نوبت شما فردا ساعت ده است", false),
+    ("Bank", "برداشت 500,000 مانده 1,200,000 لغو11", false), ("0912 000 0000", "تخفیف ویژه جشنواره لغو11", false), ("Snapp", "کد تایید شما 48213 لغو11", false),
+    ("3000", "برای لغو نوبت تماس بگیرید", false), ("Shop", "Big SALE! 50% off today", true), ("Shop", "Reply. To unsubscribe tap here", true), ("+98 912 000 0000", "sale offer discount", false),
+    ("5000", "قبض شما صادر شد", false), ("1000", "هديه رايگان براي شما", true), ("", "", false)]
+for (from, body, ad) in texts { check("ad: " + body, TextKinds.isAd(sender: from, body: body) == ad) }
+check("quiet over midnight", TextKinds.isQuiet(0, from: 1380, to: 420) && TextKinds.isQuiet(1380, from: 1380, to: 420) && !TextKinds.isQuiet(420, from: 1380, to: 420) && !TextKinds.isQuiet(720, from: 1380, to: 420))
+check("quiet by day", TextKinds.isQuiet(600, from: 540, to: 660) && !TextKinds.isQuiet(660, from: 540, to: 660) && !TextKinds.isQuiet(5, from: 5, to: 5))
+let now = Date(timeIntervalSince1970: 1_800_000_000); var seed: UInt64 = 99
+func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+let numbers = ["0912 000 0000", "+98 912 000 0000", "00989120000000", "0713000000", "", "Bank"]
+for round in 0..<20_000 {
+    let list = (0..<roll(12)).map { i -> RelayRecentCall in
+        let missed = roll(4) == 0
+        return RelayRecentCall(id: "\(i)", name: nil, number: numbers[roll(6)], outgoing: !missed && roll(2) == 0, date: now.addingTimeInterval(-Double(roll(1000))), seconds: missed ? 0 : roll(3) == 0 ? nil : roll(900), missed: missed)
+    }
+    let since = roll(3) == 0 ? nil : now.addingTimeInterval(-500), t = CallTotals(list, since: since), used = list.filter { since == nil || $0.date >= since! }
+    let talked = used.compactMap(\.seconds).filter { $0 > 0 }
+    check("totals \(round)", t.calls == used.count && t.missed == used.filter(\.isMissed).count && t.seconds == talked.reduce(0, +) && t.longest == (talked.max() ?? 0)
+        && t.average == (talked.isEmpty ? 0 : t.seconds / talked.count) && t.people.reduce(0) { $0 + $1.calls } == used.filter { !$0.number.isEmpty }.count
+        && Set(t.people.map(\.id)).count == t.people.count && t.people.count <= 3 && zip(t.people, t.people.dropFirst()).allSatisfy { $0.calls >= $1.calls })
+}
+print(count, "extras checks,", wrong, "wrong"); exit(wrong == 0 ? 0 : 1)

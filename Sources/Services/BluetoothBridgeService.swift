@@ -1259,7 +1259,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
             let title = name(for: from, sent: packet.callerName) ?? PhoneNumbers.pretty(from)
             // The SIM phone doesn't pass on codes older than 10 minutes.
             let quiet = code != nil && codesForwarded && Date().timeIntervalSince(item.receivedAt) < 540
-            textNotices.show(item, name: title, code: code, quiet: quiet)
+            textNotices.show(item, name: title, code: code, quiet: quiet || ArcExtras.shared.isSilent(item, known: displayName(sender) != nil))
             if quiet, let code { silentCode = (message: item, name: title, code: code, at: arcUptime()) }
         } else if texts.isClean {
             if let simID { send(BridgePacket(type: "sms_received", id: simID)) }

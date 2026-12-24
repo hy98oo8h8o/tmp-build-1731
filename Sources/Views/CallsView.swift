@@ -9,6 +9,7 @@ struct CallsView: View {
     @State private var info: PhoneEntry?
     @State private var problem: String?
     @State private var clearing = false
+    @ObservedObject private var extras = ArcExtras.shared
 
     private enum Filter: String, CaseIterable { case all = "All", missed = "Missed", incoming = "Incoming", outgoing = "Outgoing" }
 
@@ -37,7 +38,10 @@ struct CallsView: View {
                     } label: { IconFace(icon: "ellipsis") }.accessibilityLabel(L("More"))
                 }
             }.arcRow(line: false)
-            filters.arcRow()
+            if !extras.favorites.isEmpty {
+                FavoritesRow(bridge: bridge, call: { problem = bridge.placeCall($0) }, text: openMessages).arcRow()
+            }
+            FilterStrip(items: Filter.allCases, title: \.rawValue, chosen: $filter).arcRow()
             if shown.isEmpty {
                 EmptyNote(title: L(filter == .all ? "No calls yet" : "Nothing here"), text: L("Calls through your SIM phone appear here.")).arcRow(line: false)
             }
@@ -50,22 +54,6 @@ struct CallsView: View {
         .confirmationDialog(L("Remove these calls from ArcRing? The SIM phone keeps its own list."), isPresented: $clearing, titleVisibility: .visible) {
             Button(L("Remove"), role: .destructive) { bridge.deleteRecents(shown.map(\.id)) }
             Button(L("Cancel"), role: .cancel) {}
-        }
-    }
-
-    private var filters: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 22) {
-                ForEach(Filter.allCases, id: \.self) { item in
-                    let on = item == filter
-                    Button { filter = item } label: {
-                        Text(L(item.rawValue)).font(.arc(.subheadline, on ? .semibold : .regular))
-                            .foregroundStyle(on ? ArcRingPalette.textOnPage : ArcRingPalette.secondaryOnPage)
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                            .overlay(alignment: .bottom) { if on { Rectangle().fill(ArcRingPalette.textOnPage).frame(height: 1.5) } }
-                    }.buttonStyle(PressStyle()).accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
         }
     }
 
@@ -89,6 +77,16 @@ struct CallsView: View {
                 .buttonStyle(PressStyle()).padding(.trailing, -10).accessibilityLabel(L("Details for %@", name))
         }
         .arcRow()
+        .contextMenu {
+            if !PhoneEntry.digits(call.number).isEmpty {
+                Button { openMessages(call.number) } label: { Label(L("Text"), systemImage: "text.bubble") }
+                RemindMenu(title: L("Call back %@", name), text: ltr(PhoneNumbers.pretty(call.number)), number: call.number) { problem = $0 }
+                Button { extras.toggleFavorite(call.number) } label: {
+                    Label(L(extras.isFavorite(call.number) ? "Remove from favorites" : "Add to favorites"), systemImage: extras.isFavorite(call.number) ? "star.slash" : "star")
+                }
+                Button { UIPasteboard.general.string = PhoneNumbers.dialable(call.number) } label: { Label(L("Copy number"), systemImage: "doc.on.doc") }
+            }
+        }
         .swipeActions(edge: .leading) {
             if !PhoneEntry.digits(call.number).isEmpty {
                 Button { openMessages(call.number) } label: { Label(L("Text"), systemImage: "text.bubble") }.tint(Color(white: 0.2))

@@ -36,7 +36,7 @@ final class TextNotices {
     func show(_ message: RelayMessage, name: String, code: String?, quiet: Bool) {
         let content = UNMutableNotificationContent()
         content.title = code.map { $0 + " · " + name } ?? name
-        content.body = message.body
+        content.body = TextPreview.line(message.body)            // first words only; the code itself is in the title, the whole text in the app
         content.threadIdentifier = "text-" + PhoneNumbers.key(message.sender)
         content.categoryIdentifier = Self.category(code: code != nil, canReply: PhoneNumbers.isNumber(message.sender))
         content.userInfo = code.map { ["message": message.sender, "code": $0] } ?? ["message": message.sender]

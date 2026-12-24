@@ -132,6 +132,26 @@ final class ArcRingE2E: XCTestCase {
         check("hang-up reaches the SIM phone", until(8) { self.got(self.sim("stat")).contains("call_action:hangup") })
         Thread.sleep(forTimeInterval: 3)
         for (i, t) in ["Calls", "Contacts", "Messages"].enumerated() { tab(t); Thread.sleep(forTimeInterval: 1); shot("\(14 + i)-\(t)") }
+        // 11. first words of a long text
+        let ad = "Autumn sale at the corner shop this week, everything is cheaper and the coffee is free until Friday evening, come and see us. unsubscribe"
+        sim("sms " + ad); Thread.sleep(forTimeInterval: 2); shot("20-long-notice"); tab("Messages"); Thread.sleep(forTimeInterval: 1); shot("21-long-in-list")
+        let short = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label ENDSWITH %@", "Autumn sale", "\u{2026}"))
+        check("long text: first words in the list", short.count > 0 || app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND NOT label CONTAINS %@", "Autumn sale", "unsubscribe")).count > 0)
+        let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Autumn sale")).firstMatch
+        if chat.exists {
+            chat.tap(); Thread.sleep(forTimeInterval: 1); shot("22-long-closed")
+            let more = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Autumn sale")).allElementsBoundByIndex.last
+            more?.tap(); Thread.sleep(forTimeInterval: 1); shot("23-long-open")
+            press("Back")
+        }
+        // 12. the new pages
+        for (i, name) in ["Calls and texts in numbers", "Latest codes", "Saved texts", "Reminders", "Quick replies", "Quiet times"].enumerated() {
+            tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
+            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            check("page opens: " + name, row.exists && row.isHittable)
+            if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("3\(i)-" + name) }
+            let back = app.navigationBars.buttons.firstMatch; if back.exists { back.tap() }
+        }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))
     }
 }

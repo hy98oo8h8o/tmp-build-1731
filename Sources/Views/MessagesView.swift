@@ -11,6 +11,8 @@ struct MessagesListView: View {
     @ObservedObject private var readState = ReadState.shared
     @State private var search = ""
     @State private var hits: [TextHit] = []
+    @State private var filter = Filter.all
+    @ObservedObject private var extras = ArcExtras.shared
     @State private var deleting: Conversation?
     @State private var problem: String?
 
@@ -22,6 +24,18 @@ struct MessagesListView: View {
         _compose = compose
     }
 
+    private enum Filter: String, CaseIterable { case all = "All", unread = "Unread", people = "People", codes = "Codes", ads = "Advertisements" }
+
+    private func fits(_ row: Conversation, last: RelayMessage?) -> Bool {
+        switch filter {
+        case .all: return true
+        case .unread: return row.unread > 0
+        case .people: return bridge.displayName(row.number) != nil || PhoneNumbers.key(row.number).hasPrefix("09")
+        case .codes: return last.map { extras.code($0) != nil } ?? false
+        case .ads: return last.map { extras.isAd($0, known: bridge.displayName(row.number) != nil) } ?? false
+        }
+    }
+
     fileprivate struct Conversation: Identifiable {
         let id: String
         let number: String
@@ -31,11 +45,15 @@ struct MessagesListView: View {
         var unread: Int
         var unsent: Outbox.State?
         var draft = false
+        var pinned = false
+        var muted = false
     }
 
     private var rows: [Conversation] {
         var found: [String: Conversation] = [:]
+        var lasts: [String: RelayMessage] = [:]
         for item in bridge.conversations {
+            lasts[item.id] = item.last
             found[item.id] = Conversation(id: item.id, number: item.number, name: bridge.shownName(item.number), preview: item.last.body,
                                           date: item.last.receivedAt, unread: item.unread)
         }
@@ -53,9 +71,11 @@ struct MessagesListView: View {
         }
         let wanted = search.trimmingCharacters(in: .whitespaces)
         let digits = PhoneEntry.digits(wanted)
+        for key in found.keys { found[key]?.pinned = extras.pinned.contains(key); found[key]?.muted = extras.muted.contains(key) }
         return found.values.filter {
-            wanted.isEmpty || $0.name.localizedStandardContains(wanted) || (digits.count >= 2 && PhoneEntry.digits($0.number).contains(digits))
-        }.sorted { $0.date > $1.date }
+            guard fits($0, last: lasts[$0.id]) else { return false }
+            return wanted.isEmpty || $0.name.localizedStandardContains(wanted) || (digits.count >= 2 && PhoneEntry.digits($0.number).contains(digits))
+        }.sorted { $0.pinned != $1.pinned ? $0.pinned : $0.date > $1.date }
     }
 
     var body: some View {
@@ -67,18 +87,25 @@ struct MessagesListView: View {
                     IconButton(icon: "square.and.pencil", label: "New message", size: 21) { compose = true }
                 }.arcRow(line: false)
                 SearchField(text: $search).padding(.bottom, 6).arcRow(line: false)
+                FilterStrip(items: Filter.allCases, title: \.rawValue, chosen: $filter).arcRow()
                 if case .running = sim.historyState, sim.syncedTexts > 0 {
                     Text(L("Getting older texts: %@", ArcFormat.count(sim.syncedTexts))).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage)
                         .padding(.vertical, 6).arcRow(line: false)
                 }
                 if shown.isEmpty, texts.isEmpty {
-                    EmptyNote(title: L(search.isEmpty ? "No texts yet" : "Nothing found"),
-                              text: search.isEmpty ? L("Texts to your SIM number appear here.") : L("No name or text contains “%@”.", search)).arcRow(line: false)
+                    EmptyNote(title: L(filter != .all ? "Nothing here" : search.isEmpty ? "No texts yet" : "Nothing found"),
+                              text: filter != .all ? L("No conversation fits this choice.") : search.isEmpty ? L("Texts to your SIM number appear here.") : L("No name or text contains “%@”.", search)).arcRow(line: false)
                 }
                 ForEach(shown) { row in
                     Button { path = [row.number] } label: { ConversationRow(row: row) }
                         .buttonStyle(RowStyle()).arcRow()
+                        .contextMenu {
+                            Button { extras.togglePinned(row.number) } label: { Label(L(row.pinned ? "Unpin" : "Pin to the top"), systemImage: row.pinned ? "pin.slash" : "pin") }
+                            Button { extras.toggleMuted(row.number) } label: { Label(L(row.muted ? "Unmute" : "Mute"), systemImage: row.muted ? "bell" : "bell.slash") }
+                            RemindMenu(title: L("Answer %@", row.name), text: TextPreview.line(row.preview), number: row.number) { problem = $0 }
+                        }
                         .swipeActions(edge: .leading) {
+                            Button { extras.togglePinned(row.number) } label: { Label(L(row.pinned ? "Unpin" : "Pin"), systemImage: row.pinned ? "pin.slash" : "pin") }.tint(Color(white: 0.35))
                             if row.unread > 0 {
                                 Button { readState.markRead(bridge.thread(row.id)) } label: { Label(L("Read"), systemImage: "envelope.open") }.tint(Color(white: 0.2))
                             }
@@ -143,6 +170,8 @@ private struct ConversationRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(row.name).font(.arc(.headline, row.unread > 0 ? .semibold : .medium)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1)
+                    if row.pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(ArcRingPalette.secondaryOnPage).accessibilityLabel(L("Pinned")) }
+                    if row.muted { Image(systemName: "bell.slash.fill").font(.system(size: 11)).foregroundStyle(ArcRingPalette.secondaryOnPage).accessibilityLabel(L("Muted")) }
                     Spacer(minLength: 8)
                     Text(ArcFormat.when(row.date)).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage).lineLimit(1)
                 }
@@ -151,7 +180,7 @@ private struct ConversationRow: View {
                         if let note {
                             Text(note).font(.arc(.footnote, .semibold)).foregroundStyle(serious ? ArcRingPalette.redOnPage : ArcRingPalette.secondaryOnPage)
                         }
-                        Text(row.preview).font(.arc(.subheadline)).foregroundStyle(row.unread > 0 ? ArcRingPalette.textOnPage : ArcRingPalette.secondaryOnPage)
+                        Text(TextPreview.line(row.preview)).font(.arc(.subheadline)).foregroundStyle(row.unread > 0 ? ArcRingPalette.textOnPage : ArcRingPalette.secondaryOnPage)
                             .lineLimit(note == nil ? 2 : 1).multilineTextAlignment(.leading)
                     }
                     Spacer(minLength: 0)
@@ -220,6 +249,8 @@ struct ConversationView: View {
     @State private var deletingText: RelayMessage?
     @State private var deletingAll: String?
     @State private var marked: String?
+    @State private var export: String?
+    @ObservedObject private var extras = ArcExtras.shared
     @FocusState private var typing: Bool
 
     init(bridge: BluetoothBridgeService, sim: SimFeatures, session: CallSession, number: String) {
@@ -308,6 +339,7 @@ struct ConversationView: View {
             problem = bridge.thread(key).isEmpty ? nil : bridge.deleteConversation(key, alsoOnSIMPhone: both)
             if problem == nil { dismiss() }
         }
+        .sheet(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } })) { ExportSheet(name: name, text: export ?? "").arcSurroundings() }
         .sheet(isPresented: $editing) { ContactEditor(bridge: bridge, sim: sim, mode: .new(number: number)).arcSurroundings() }
         .sheet(isPresented: $showCard) { ContactSheet(bridge: bridge, sim: sim, entry: PhoneEntry(name: name, number: number), inConversation: true).arcSurroundings() }
     }
@@ -335,6 +367,8 @@ struct ConversationView: View {
             Button { UIPasteboard.general.string = code } label: { Label(L("Copy code %@", ltr(code)), systemImage: "number") }
         }
         Button { UIPasteboard.general.string = message.body } label: { Label(L("Copy"), systemImage: "doc.on.doc") }
+        Button { extras.toggleSaved(message) } label: { Label(L(extras.isSaved(message) ? "Remove from saved" : "Save"), systemImage: extras.isSaved(message) ? "bookmark.slash" : "bookmark") }
+        RemindMenu(title: L("Answer %@", name), text: TextPreview.line(message.body), number: number) { problem = $0 }
         ShareLink(item: message.body) { Label(L("Share"), systemImage: "square.and.arrow.up") }
         Button(role: .destructive) { deletingText = message } label: { Label(L("Delete"), systemImage: "trash") }
     }
@@ -357,6 +391,9 @@ struct ConversationView: View {
                     Button { editing = true } label: { Label(L("Add to contacts"), systemImage: "person.badge.plus") }
                 }
                 Button { UIPasteboard.general.string = PhoneNumbers.dialable(number) } label: { Label(L("Copy number"), systemImage: "doc.on.doc") }
+                Button { extras.togglePinned(number) } label: { Label(L(extras.isPinned(number) ? "Unpin" : "Pin to the top"), systemImage: extras.isPinned(number) ? "pin.slash" : "pin") }
+                Button { extras.toggleMuted(number) } label: { Label(L(extras.isMuted(number) ? "Unmute" : "Mute"), systemImage: extras.isMuted(number) ? "bell" : "bell.slash") }
+                Button { export = ExportSheet.text(bridge.thread(key), name: name) } label: { Label(L("Share conversation"), systemImage: "square.and.arrow.up") }
                 Button(role: .destructive) { deletingAll = key } label: { Label(L("Delete conversation"), systemImage: "trash") }
             } label: { IconFace(icon: "ellipsis") }.accessibilityLabel(L("More"))
         }
@@ -383,6 +420,7 @@ struct ConversationView: View {
                         .font(.arc(.footnote)).foregroundStyle(bridge.isSample ? ArcRingPalette.secondaryOnGlass : ArcRingPalette.redOnGlass)
                         .padding(.horizontal, 22).padding(.top, 12)
                 }
+                if typing, empty, !extras.replies.isEmpty { quickReplies }
                 HStack(alignment: .bottom, spacing: 4) {
                     TextField("", text: draft, prompt: Text(L("Text message")).foregroundStyle(ArcRingPalette.secondaryOnGlass), axis: .vertical)
                         .lineLimit(1...6).focused($typing).font(.arc(.body))
@@ -408,6 +446,20 @@ struct ConversationView: View {
         .glassSlab()
     }
 
+    /// Puts the words in the text field; nothing is sent until H taps Send.
+    private var quickReplies: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(extras.replies.enumerated()), id: \.offset) { _, text in
+                    Button { draft.wrappedValue = text } label: {
+                        Text(text).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.textOnGlass).lineLimit(1)
+                            .padding(.horizontal, 13).frame(minHeight: 40).background(ArcRingPalette.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }.buttonStyle(PressStyle())
+                }
+            }.padding(.horizontal, 16).padding(.top, 12)
+        }
+    }
+
     /// How many SMS the network makes of it: 160 plain letters each, or 70 with Persian or emoji.
     static func parts(_ text: String) -> Int {
         let count = text.utf16.count
@@ -422,6 +474,13 @@ private struct Bubble: View {
     let text: String
     let mine: Bool
     var marked = false
+    @State private var open = false
+
+    /// First words of the text, or nil when it is shown whole: short, opened, found by a search, or it holds a code.
+    private var closed: String? {
+        guard !open, !marked, let short = TextPreview.short(text), CodeFinder.find(in: text) == nil else { return nil }
+        return short
+    }
 
     private var linked: AttributedString {
         var result = AttributedString(text)
@@ -439,11 +498,22 @@ private struct Bubble: View {
         let ink = mine ? ArcRingPalette.textOnGlass : ArcRingPalette.textOnPage
         HStack(spacing: 0) {
             if mine { Spacer(minLength: 56) }
-            Text(linked).font(.arc(.body)).foregroundStyle(ink).tint(ink)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                if let closed {
+                    Text(closed).font(.arc(.body)).fixedSize(horizontal: false, vertical: true)
+                    Text(L("Show all")).font(.arc(.footnote, .semibold)).opacity(0.75)
+                } else {
+                    Text(linked).font(.arc(.body)).tint(ink).fixedSize(horizontal: false, vertical: true)
+                    if open { Text(L("Show less")).font(.arc(.footnote, .semibold)).opacity(0.75) }
+                }
+            }
+                .foregroundStyle(ink)
                 .padding(.horizontal, 15).padding(.vertical, 10)
                 .background(mine ? AnyShapeStyle(ArcRingPalette.glass) : AnyShapeStyle(ArcRingPalette.bubbleOnPage), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ArcRingPalette.redFill, lineWidth: marked ? 2 : 0))
+                .contentShape(Rectangle())
+                .onTapGesture { if open || closed != nil { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } }
+                .accessibilityElement(children: .combine)
                 .accessibilityLabel((mine ? L("You") + ": " : "") + text)
             if !mine { Spacer(minLength: 56) }
         }
