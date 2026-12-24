@@ -1,0 +1,12 @@
+include: [project.yml]
+targets:
+  ArcRingE2E:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [E2E/ArcRingE2E.swift]
+    dependencies: [{ target: ArcRing }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.example.PhoneRelay.e2e, GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: ArcRing } }
+schemes:
+  E2E:
+    build: { targets: { ArcRing: all, ArcRingE2E: [test] } }
+    test: { targets: [ArcRingE2E], config: Debug }
