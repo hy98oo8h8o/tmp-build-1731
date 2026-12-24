@@ -22,14 +22,45 @@ extension PhoneEntry {
     }
 }
 
+/// What is open above the pages.
+@MainActor
+enum AppSheets {
+    private static var windows: [UIWindow] { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows) }
+    static var pages: UIWindow? { windows.first { $0.windowLevel == .normal } }
+    static var open: Bool { pages?.rootViewController?.presentedViewController != nil }
+
+    static func close(then go: @escaping () -> Void) {
+        guard open, let root = pages?.rootViewController else { go(); return }
+        root.dismiss(animated: false) { go() }
+    }
+
+    static func askEmergency(_ service: ServiceNumber, call: @escaping () -> Void) {
+        guard var top = (windows.first(where: \.isKeyWindow) ?? pages)?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        guard !(top is UIAlertController) else { return }
+        let alert = UIAlertController(title: L("Call %@?", ltr(service.number) + " " + L(service.name)), message: L(service.note), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L("Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: L("Call"), style: .destructive) { _ in call() })
+        top.present(alert, animated: true)
+    }
+}
+
 extension BluetoothBridgeService {
     /// Dials, or says why it can't. The call screen opens by itself once this works.
-    func placeCall(_ number: String) -> String? {
+    /// Emergency numbers always ask first, wherever the tap came from.
+    func placeCall(_ number: String, confirmed: Bool = false) -> String? {
         let clean = number.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !PhoneEntry.digits(clean).isEmpty, !clean.contains(where: \.isLetter) else { return "This sender has no phone number to call." }
         if isSample { return "The sample phone can't make calls. Connect your own SIM phone for that." }
         guard canDial else { return "ArcRing is not connected to the SIM phone." }
         if outgoingCallID != nil, activeCallID == nil { return "A call is already being placed." }
+        if !confirmed, let service = ServiceNumber.emergencyOne(clean) {
+            AppSheets.askEmergency(service) { [weak self] in
+                guard let self, let why = self.placeCall(clean, confirmed: true) else { return }
+                self.sim.notice = L(why)
+            }
+            return nil
+        }
         let before = outgoingCallID
         dialOnAndroid(clean)
         guard outgoingCallID != before else { return lastSendStatus.isEmpty ? "The SIM phone could not be reached. Try again." : lastSendStatus }

@@ -72,7 +72,7 @@ struct AddCallSheet: View {
     var body: some View {
         PeoplePicker(bridge: bridge, title: "Add Call", verb: "Call %@", icon: "phone.fill", surface: .glass, choose: { number in
             let problem = bridge.placeCall(number)
-            if problem == nil { dismiss() }
+            if problem == nil, ServiceNumber.emergencyOne(number) == nil { dismiss() }        // the emergency question stands on this sheet
             return problem
         }, cancel: { dismiss() })
     }

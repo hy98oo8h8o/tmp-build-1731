@@ -79,6 +79,7 @@ struct ServiceNumber: Identifiable, Equatable {
         .init(number: "191", name: "Pharmacies", note: "Open day and night", icon: "pills.fill"),
         .init(number: "199", name: "Airport information", note: "Flights", icon: "airplane")]
     static let all = emergency + home + information
+    static func emergencyOne(_ number: String) -> ServiceNumber? { find(number).flatMap { emergency.contains($0) ? $0 : nil } }
     static func find(_ number: String) -> ServiceNumber? {
         let digits = PhoneNumbers.dialable(number)
         return digits.count == 3 ? all.first { $0.number == digits } : nil
@@ -97,7 +98,7 @@ struct MoneyText: Equatable {
 
     private static let inWords = ["واریز", "دریافت", "deposit", "credited", "received"]
     private static let outWords = ["برداشت", "خرید", "withdraw", "debited", "purchase", "spent"]
-    private static let number = "[-+]?[0-9]{1,3}(?:,[0-9]{3})+[-+]?(?![0-9,])|[-+]?[0-9]{4,}[-+]?(?![0-9,])"
+    private static let number = "[-+]?[0-9]{1,3}(?:,[0-9]{3})+[-+]?(?![0-9,])|[-+]?[0-9]{4,}[-+]?(?![0-9,/])"
 
     static func read(sender: String, body: String) -> MoneyText? {
         let from = PhoneNumbers.key(sender)
@@ -107,6 +108,8 @@ struct MoneyText: Equatable {
         text = text.replacingOccurrences(of: "(?<=[0-9])[٬،](?=[0-9]{3})", with: ",", options: .regularExpression)
         for mark in ["\u{200C}", "\u{200E}", "\u{200F}"] { text = text.replacingOccurrences(of: mark, with: "") }
         text = text.replacingOccurrences(of: "−", with: "-")
+        // "Please pay …" is a request: no money has moved.
+        guard !["واریز کن", "واریز نما", "واریز فرما", "پرداخت کن", "پرداخت نما"].contains(where: text.contains) else { return nil }
         let whole = text as NSString
 
         var balance: Int?, balanceRange = NSRange(location: NSNotFound, length: 0)
@@ -136,6 +139,7 @@ struct MoneyText: Equatable {
         }
         guard let one = found.first(where: { $0.sign != nil }) ?? found.first else { return nil }
         guard found.allSatisfy({ $0.amount == one.amount }) else { return nil }          // several amounts (a fee, two transfers): not clear
+        if goesIn != goesOut, let sign = one.sign, (sign == "-") != goesOut { return nil }   // word and sign disagree (a refund)
         let out: Bool
         if goesIn != goesOut { out = goesOut } else if let sign = one.sign { out = sign == "-" } else { return nil }
         return MoneyText(out: out, amount: one.amount, balance: balance, unit: unit)

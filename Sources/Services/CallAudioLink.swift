@@ -339,7 +339,7 @@ final class CallAudioLink {
                                     answers: Int((Double(heardIn) / seconds).rounded()),
                                     delayMs: s.delayMs, reserveMs: s.reserveMs, gaps: s.gaps, lost: s.lost, catchUps: s.jumps,
                                     hiddenPercent: s.played > 0 ? 100 * Double(s.concealed) / Double(s.played) : 0,
-                                    longestPauseMs: voiceCall == call ? Int(longestPause * 1000) : 0,
+                                    longestPauseMs: voiceCall == call ? Int(max(longestPause, now - firstVoice > 2 ? now - lastVoice : 0) * 1000) : 0,
                                     micLevel: s.counters.micPeak, callerLevel: s.counters.callerPeak,
                                     audioRestarts: restarts, route: routeText, lastError: problem)
         }

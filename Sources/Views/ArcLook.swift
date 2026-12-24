@@ -105,7 +105,10 @@ final class ArcLooks: ObservableObject {
         cameFromLooks = true
         look = new
         ArcFont.dressNavigationBars()
+        dressWindow()
     }
+    /// Sheets and alerts take light or dark from the window, not from the iPhone.
+    func dressWindow() { AppSheets.pages?.overrideUserInterfaceStyle = look.dark ? .dark : .light }
 
     enum Icon: String, CaseIterable, Identifiable {
         case white = "", black = "AppIconBlack", red = "AppIconRed", gold = "AppIconGold"

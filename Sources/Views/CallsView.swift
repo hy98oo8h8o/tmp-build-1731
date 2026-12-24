@@ -64,7 +64,7 @@ struct CallsView: View {
             }
             FilterStrip(items: Filter.allCases, title: \.rawValue, chosen: $filter).arcRow()
             if shown.isEmpty {
-                EmptyNote(title: L(filter == .all ? "No calls yet" : "Nothing here"), text: L("Calls through your SIM phone appear here.")).arcRow(line: false)
+                EmptyNote(title: L(filter == .all && search.isEmpty ? "No calls yet" : "Nothing here"), text: search.isEmpty ? L("Calls through your SIM phone appear here.") : "").arcRow(line: false)
             }
             ForEach(Array(groups.enumerated()), id: \.element.id) { place, group in
                 if place == 0 || !Calendar.current.isDate(groups[place - 1].newest.date, inSameDayAs: group.newest.date) {

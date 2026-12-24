@@ -24,6 +24,8 @@ struct MessagesListView: View {
         _compose = compose
     }
 
+    @ObservedObject private var later = SendLater.shared
+
     private enum Filter: String, CaseIterable { case all = "All", unread = "Unread", people = "People", codes = "Codes", ads = "Ads" }
 
     private func fits(_ row: Conversation, last: RelayMessage?) -> Bool {
@@ -63,6 +65,12 @@ struct MessagesListView: View {
             if item.date >= row.date || item.state != .sending {
                 row.preview = item.text; row.date = max(row.date, item.date); row.unsent = item.state
             }
+            found[key] = row
+        }
+        for item in later.items where !bridge.isSample {
+            let key = PhoneEntry.threadKey(item.number)
+            var row = found[key] ?? Conversation(id: key, number: item.number, name: bridge.shownName(item.number), preview: item.text, date: min(item.due, Date()), unread: 0)
+            if item.missed { row.preview = item.text; row.unsent = .failed }
             found[key] = row
         }
         for (number, text) in bridge.drafts where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -141,6 +149,7 @@ struct MessagesListView: View {
             .problemAlert($problem, bridge: bridge)
             .deleteQuestion("Delete this conversation?", item: $deleting, onSIM: { row in bridge.canDeleteOnSIMPhone(bridge.thread(row.id).map(\.id)) }) { row, both in
                 for item in outbox.items(for: row.id) { outbox.delete(item) }
+                for item in later.items(for: row.id) { later.delete(item) }
                 bridge.drafts = bridge.drafts.filter { PhoneEntry.threadKey($0.key) != row.id }
                 problem = bridge.thread(row.id).isEmpty ? nil : bridge.deleteConversation(row.id, alsoOnSIMPhone: both)
             }
@@ -293,8 +302,12 @@ struct ConversationView: View {
 
     /// Texts with the searched words, newest first.
     private var found: [String] {
-        let wanted = find.trimmingCharacters(in: .whitespaces)
-        return wanted.count < 2 ? [] : bridge.thread(key).reversed().filter { $0.body.localizedStandardContains(wanted) }.map(\.id)
+        let words = TextIndex.fold(find).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard find.trimmingCharacters(in: .whitespaces).count >= 2, !words.isEmpty else { return [] }
+        return bridge.thread(key).reversed().filter { message in
+            let text = TextIndex.fold(message.body)
+            return words.allSatisfy { text.contains($0) }
+        }.map(\.id)
     }
     private func go(_ step: Int) {
         let list = found
@@ -322,7 +335,7 @@ struct ConversationView: View {
         let all = bridge.thread(key)
         let items = Array(all.suffix(limit))
         let unsent = outbox.items(for: key)
-        let waiting = later.items(for: key)
+        let waiting = bridge.isSample ? [] : later.items(for: key)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 5) {
@@ -385,6 +398,7 @@ struct ConversationView: View {
         }
         .deleteQuestion("Delete this conversation?", item: $deletingAll, onSIM: { bridge.canDeleteOnSIMPhone(bridge.thread($0).map(\.id)) }) { key, both in
             for item in outbox.items(for: key) { outbox.delete(item) }
+            for item in later.items(for: key) { later.delete(item) }
             bridge.drafts[number] = nil
             problem = bridge.thread(key).isEmpty ? nil : bridge.deleteConversation(key, alsoOnSIMPhone: both)
             if problem == nil { dismiss() }

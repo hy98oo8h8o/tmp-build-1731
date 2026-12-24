@@ -620,7 +620,8 @@
 "Never type a password or card number on a page from a text you did not expect." = "در صفحه‌ای که از یک پیامک ناخواسته باز شده، رمز یا شمارهٔ کارت ننویسید.";
 "Nothing is waiting" = "چیزی در انتظار نیست";
 "Write a text, hold the send button and choose a time." = "پیامک را بنویسید، دکمهٔ ارسال را نگه دارید و زمان را انتخاب کنید.";
-"Not sent: the SIM phone was not there at that time." = "فرستاده نشد: گوشی سیم‌کارت در آن زمان وصل نبود.";
+"Not sent at its time." = "سر وقتش فرستاده نشد.";
+"%@ texts in another unit are not in these totals." = "%@ پیامک با واحد دیگر در این جمع‌ها نیست.";
 "Send now" = "الان بفرست";
 "Undo" = "پس گرفتن";
 "Time to take a text back" = "مهلت پس گرفتن پیامک";

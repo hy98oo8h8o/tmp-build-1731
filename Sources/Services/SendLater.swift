@@ -35,7 +35,7 @@ final class SendLater: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.key), let saved = try? JSONDecoder().decode([Item].self, from: data) {
             items = saved.map { item in
                 var item = item
-                if Date().timeIntervalSince(item.due) > (item.undo ? 60 : Self.patience) { item.missed = true }
+                if Date().timeIntervalSince(item.due) > (item.undo ? 120 : Self.patience) { item.missed = true }
                 return item
             }
         }
@@ -50,7 +50,7 @@ final class SendLater: ObservableObject {
         guard due > Date() else { return "That time has already passed today." }
         let item = Item(number: number, text: text, due: due, undo: undo)
         items.append(item)
-        if !undo { warn(item, name: bridge.shownName(number)) }
+        warn(item, name: bridge.shownName(number))
         run()
         return nil
     }
@@ -59,6 +59,7 @@ final class SendLater: ObservableObject {
 
     /// Returns why it could not even start, or nil.
     func sendNow(_ item: Item) -> String? {
+        guard let bridge, !bridge.isSample else { return "The sample phone can't send texts later." }
         guard let place = items.firstIndex(where: { $0.id == item.id }) else { return nil }
         let kept = items.remove(at: place)
         if let problem = Outbox.shared.send(kept.text, to: kept.number) { items.append(kept); return problem }
@@ -92,7 +93,7 @@ final class SendLater: ObservableObject {
         guard let bridge, !bridge.isSample else { return }
         let now = Date()
         guard let item = items.filter({ !$0.missed && $0.due <= now }).min(by: { $0.due < $1.due }), let place = items.firstIndex(where: { $0.id == item.id }) else { return }
-        if now.timeIntervalSince(item.due) > (item.undo ? 60 : Self.patience) { items[place].missed = true; return }
+        if now.timeIntervalSince(item.due) > (item.undo ? 120 : Self.patience) { items[place].missed = true; return }
         guard bridge.canSendSMS, !bridge.isSending else { return }
         _ = sendNow(item)
     }

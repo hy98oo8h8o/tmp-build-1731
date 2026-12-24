@@ -42,7 +42,7 @@ struct HomeView: View {
 
     var body: some View {
         screens
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if !AppSheets.open { keyboardUp = true } }        // a sheet's keyboard must not take the keys (and their sheet) away
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 cover.update(active: phase == .active, session: session)
@@ -63,9 +63,13 @@ struct HomeView: View {
             .onReceive(QuickAction.shared.$wanted.receive(on: DispatchQueue.main)) { wanted in
                 guard let wanted else { return }
                 QuickAction.shared.wanted = nil
-                if wanted == QuickAction.keypad { selectedTab = ArcTab.keypad.rawValue }
-                else if wanted == QuickAction.text { compose = true }
-                else { quickPage = HandyPage(rawValue: wanted) }
+                if session.live, !session.ringing { session.minimized = true }
+                compose = false; quickPage = nil
+                AppSheets.close {
+                    if wanted == QuickAction.keypad { selectedTab = ArcTab.keypad.rawValue }
+                    else if wanted == QuickAction.text { compose = true }
+                    else { quickPage = HandyPage(rawValue: wanted) }
+                }
             }
             .tint(ArcRingPalette.accent).preferredColorScheme(ArcLook.now.scheme)
             .arcSurroundings()
@@ -90,7 +94,7 @@ struct HomeView: View {
                     case .keypad: KeypadPage(bridge: bridge, dialer: dialer, openSettings: { selectedTab = ArcTab.settings.rawValue }, openMessages: { messagePath = []; selectedTab = ArcTab.messages.rawValue })
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
                 .arrives().id("\(language.choice)" + looks.look.id + tab.rawValue)           // a new language builds the page again
                 // Under the page, not over it: the last row of every page stays free. It sits low, next to the home indicator.
                 dock(height: geometry.size.height).padding(.bottom, keyboardUp ? 0 : -min(16, max(0, geometry.safeAreaInsets.bottom - 16)))
@@ -116,6 +120,7 @@ struct HomeView: View {
         }
         .onAppear {
             ArcFont.dressNavigationBars()
+            looks.dressWindow()
             session.attach(bridge)
             Outbox.shared.attach(bridge)
             SendLater.shared.attach(bridge)
@@ -124,13 +129,14 @@ struct HomeView: View {
         }
         .task(id: scenePhase) {
             if scenePhase == .active { await bridge.refreshDeviceContacts(requestAccess: bridge.shouldRequestContacts) }
-            if scenePhase == .active { bridge.appBecameActive(); if session.call == nil, !compose, quickPage == nil { looks.followPhone() } }
+            if scenePhase == .active { bridge.appBecameActive(); if session.call == nil, !keyboardUp, !inConversation, !AppSheets.open { looks.followPhone() } }
             if scenePhase == .background {
                 SendLater.shared.leaving()
                 bridge.appWentToBackground()
                 bridge.presentRingingCallInBackground()
             }
         }
+        .onChange(of: language.choice) { _, _ in QuickAction.offer() }
         .onChange(of: bridge.notificationDestination, initial: true) { _, destination in
             guard let destination else { return }
             if destination == .recents, bridge.waitingCall != nil {
@@ -161,13 +167,14 @@ struct HomeView: View {
     /// What the resting glass holds: a running call, a missing link, the keys, and always the five places to go.
     @ViewBuilder private func dock(height: CGFloat) -> some View {
         let folded = session.call != nil && session.minimized
+        let strip: CGFloat = folded ? 56 : !bridge.isConnected || bridge.isSample ? 48 : 0
         if !inConversation, folded || !keyboardUp {
             VStack(spacing: 0) {
                 CallStrip(session: session)
                 if !folded, !bridge.isConnected || bridge.isSample { LinkStrip(bridge: bridge) }
                 if !keyboardUp {
                     if tab == .keypad {
-                        DialKeys(bridge: bridge, dialer: dialer, height: height).transition(.opacity)
+                        DialKeys(bridge: bridge, dialer: dialer, height: height - strip).transition(.opacity)
                     }
                     ArcTabBar(selected: $selectedTab, unread: bridge.unreadTexts)
                 }

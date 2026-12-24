@@ -318,6 +318,7 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
         textNotices.register()
         ReadState.shared.prepare(messages)
         Outbox.shared.attach(self)
+        SendLater.shared.attach(self)
         textNotices.follow(self)
         ReadState.shared.objectWillChange.sink { [weak self] _ in self?.textIndex = nil }.store(in: &bag)
         ArcLanguage.shared.$choice.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.textNotices.register() }.store(in: &bag)
@@ -382,13 +383,25 @@ final class BluetoothBridgeService: NSObject, ObservableObject {
     func appWentToBackground() {
         guard !inBackground else { return }
         inBackground = true
+        SendLater.shared.leaving()                                // before the link is closed
         wifi.relaxed = true
         if stayConnected {
             keeper.permit()
             keeper.ensure(force: true)
             refreshNotice(force: true)
         } else if current == nil {
-            wifi.pause()                                          // say goodbye properly, so the SIM phone knows
+            if isSending {                                        // first let the text on its way arrive
+                keeper.holdAwake()
+                Task { @MainActor [weak self] in
+                    let end = arcUptime() + 20
+                    while let self, self.isSending, arcUptime() < end { try? await Task.sleep(for: .milliseconds(250)) }
+                    guard let self else { return }
+                    if self.inBackground, self.current == nil { self.wifi.pause() }
+                    self.keeper.releaseAwake()
+                }
+            } else {
+                wifi.pause()                                      // say goodbye properly, so the SIM phone knows
+            }
         }
         startLoop()
     }

@@ -10,6 +10,7 @@ final class ArcRingAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = BluetoothBridgeService.shared
         QuickAction.offer()
+        ExportPage.sweep()
         return true
     }
 

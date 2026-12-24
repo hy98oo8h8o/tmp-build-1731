@@ -17,10 +17,14 @@ let money: [(String, String, MoneyText?)] = [
     ("Bank", "خريد با كارت 1234\nمبلغ 85000 تومان", MoneyText(out: true, amount: 85_000, balance: nil, unit: .toman)),
     ("Bank", "+1,000,000\nمانده: 4,000,000", MoneyText(out: false, amount: 1_000_000, balance: 4_000_000, unit: .none)),
     ("Bank", "-1,000,000\nموجودی: 4,000,000", MoneyText(out: true, amount: 1_000_000, balance: 4_000_000, unit: .none)),
+    ("Bank", "برگشت خرید: 500,000+\nمانده: 4,000,000", nil),
+    ("Bank", "مبلغ 500,000 تومان به کارت 6037 واریز نمایید", nil),
+    ("Bank", "واریز 500,000\n1405/10/03\nمانده 4,000,000", MoneyText(out: false, amount: 500_000, balance: 4_000_000, unit: .none)),
     ("Bank", "Your account was debited 1,200,000 rial. Balance: 9,000,000", MoneyText(out: true, amount: 1_200_000, balance: 9_000_000, unit: .rial)),
     ("Bank", "برداشت 100,000 کارمزد 5,000 مانده 1,000,000", nil), ("Bank", "مانده حساب شما 1,000,000 ریال", nil), ("Shop", "خرید بالای 500,000 تومان با کارت، ۵۰٪ تخفیف", nil),
     ("Bank", "خرید 500,000 ریال\nرمز پویا: 482917", nil), ("0912 000 0000", "برداشت 500,000 مانده 1,000,000", nil), ("Bank", "سلام", nil), ("Bank", "", nil), ("Shop", "سفارش 12345678 ارسال شد", nil)]
 for (s, b, w) in money { let r = MoneyText.read(sender: s, body: b); check("money: " + b.replacingOccurrences(of: "\n", with: " / ") + " -> \(String(describing: r))", r == w) }
+check("emergency asks", ServiceNumber.emergencyOne("110") != nil && ServiceNumber.emergencyOne("۱۱۵") != nil && ServiceNumber.emergencyOne("118") == nil && ServiceNumber.emergencyOne("0917" + "1100000") == nil)
 check("grouped", MoneyText.grouped(0) == "0" && MoneyText.grouped(999) == "999" && MoneyText.grouped(1000) == "1,000" && MoneyText.grouped(12_345_678) == "12,345,678")
 // letters
 for (n, l) in [("𝒜𝓁𝒾", "A"), ("ᴀʟɪ", "A"), (". اریا هنر", "ا"), ("آرش", "ا"), ("❤️ مامان", "م"), ("كاوه", "ک"), ("Émile", "E"), ("0912", "#"), ("", "#"), ("12 سارا", "س"), ("سارا", "س")] { check("letter " + n + " = " + NameLetter.section(n), NameLetter.section(n) == l) }

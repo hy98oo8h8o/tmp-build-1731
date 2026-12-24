@@ -157,7 +157,7 @@ struct EmergencyPage: View {
         }
         .background(ArcBackground()).navigationTitle(L("Emergency numbers")).navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(asking.map { L("Call %@?", ltr($0.number) + " " + L($0.name)) } ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { item in
-            Button(L("With the SIM phone")) { problem = bridge.placeCall(item.number) }
+            Button(L("With the SIM phone")) { problem = bridge.placeCall(item.number, confirmed: true) }
             Button(L("With this iPhone")) { if let url = URL(string: "tel:" + item.number) { openURL(url) } }
             Button(L("Cancel"), role: .cancel) {}
         } message: { item in Text(L(item.note)) }
@@ -277,6 +277,9 @@ struct MoneyPage: View {
                     sum("In", counted.filter { !$0.money.out }.reduce(0) { $0 + $1.money.amount }, unit, ArcRingPalette.greenOnPage)
                     sum("Out", counted.filter(\.money.out).reduce(0) { $0 + $1.money.amount }, unit, ArcRingPalette.textOnPage)
                 }.padding(.vertical, 18).arcRow()
+                if counted.count < list.count {
+                    Text(L("%@ texts in another unit are not in these totals.", ArcFormat.count(list.count - counted.count))).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.vertical, 8).arcRow(line: false)
+                }
             }
             ForEach(list) { entry in
                 NavigationLink { TextPage(bridge: bridge, message: entry.message) } label: {
@@ -287,8 +290,11 @@ struct MoneyPage: View {
                             if let left = entry.money.balance { Text(L("Balance %@", ltr(MoneyText.grouped(left)))).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage) }
                         }
                         Spacer(minLength: 6)
-                        Text(ltr((entry.money.out ? "−" : "+") + MoneyText.grouped(entry.money.amount))).font(.arc(.headline, .semibold))
-                            .foregroundStyle(entry.money.out ? ArcRingPalette.textOnPage : ArcRingPalette.greenOnPage).lineLimit(1).minimumScaleFactor(0.7)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(ltr((entry.money.out ? "−" : "+") + MoneyText.grouped(entry.money.amount))).font(.arc(.headline, .semibold))
+                                .foregroundStyle(entry.money.out ? ArcRingPalette.textOnPage : ArcRingPalette.greenOnPage).lineLimit(1).minimumScaleFactor(0.7)
+                            if entry.money.unit != .none { Text(L(entry.money.unit.rawValue)).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage) }
+                        }
                     }.padding(.vertical, 10)
                 }.arcRow()
             }
@@ -402,14 +408,14 @@ struct LaterPage: View {
     @ObservedObject private var later = SendLater.shared
     @State private var problem: String?
     var body: some View {
-        let list = later.items.sorted { $0.due < $1.due }
+        let list = bridge.isSample ? [] : later.items.sorted { $0.due < $1.due }
         List {
             if list.isEmpty { EmptyNote(title: L("Nothing is waiting"), text: L("Write a text, hold the send button and choose a time.")).arcRow(line: false) }
             ForEach(list) { item in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(bridge.shownName(item.number)).font(.arc(.headline, .medium)).foregroundStyle(ArcRingPalette.textOnPage).lineLimit(1)
                     Text(item.text).font(.arc(.subheadline)).foregroundStyle(ArcRingPalette.secondaryOnPage).lineLimit(3)
-                    Text(item.missed ? L("Not sent: the SIM phone was not there at that time.") : ArcFormat.ahead(item.due)).font(.arc(.footnote, .semibold))
+                    Text(item.missed ? L("Not sent at its time.") : ArcFormat.ahead(item.due)).font(.arc(.footnote, .semibold))
                         .foregroundStyle(item.missed ? ArcRingPalette.redOnPage : ArcRingPalette.textOnPage)
                     HStack(spacing: 20) {
                         Button(L("Send now")) { problem = later.sendNow(item) }.foregroundStyle(ArcRingPalette.accent)
@@ -458,7 +464,7 @@ struct LaterBubble: View {
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(ArcRingPalette.secondaryOnPage, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
             }
             Group {
-                if item.missed { Text(L("Not sent: the SIM phone was not there at that time.")).foregroundStyle(ArcRingPalette.redOnPage) }
+                if item.missed { Text(L("Not sent at its time.")).foregroundStyle(ArcRingPalette.redOnPage) }
                 else if item.undo {
                     TimelineView(.periodic(from: .now, by: 1)) { time in
                         let left = max(0, Int(item.due.timeIntervalSince(time.date).rounded(.up)))
@@ -468,6 +474,8 @@ struct LaterBubble: View {
             }.font(.arc(.caption)).multilineTextAlignment(.trailing).padding(.top, 4)
             HStack(spacing: 4) {
                 action(item.undo ? "Undo" : "Delete", ArcRingPalette.redOnPage) {
+                    // Not in the sample, and not for words that have just gone out.
+                    guard !bridge.isSample, later.items.contains(where: { $0.id == item.id }) else { return }
                     // "Undo" puts the words back into the text field.
                     if item.undo { bridge.drafts[item.number] = [item.text, bridge.drafts[item.number] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") }
                     later.delete(item); Haptic.tap()
@@ -514,6 +522,10 @@ struct BlockedPage: View {
 struct ExportPage: View {
     @ObservedObject var bridge: BluetoothBridgeService
     @State private var made: [String: URL] = [:]
+    /// Files with private texts never stay behind, also not after a crash.
+    static func sweep() {
+        for file in ["ArcRing calls.csv", "ArcRing texts.txt", "ArcRing contacts.vcf"] { try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent(file)) }
+    }
     @State private var problem: String?
     var body: some View {
         List {
@@ -524,6 +536,7 @@ struct ExportPage: View {
             Text(L("The file stays on this iPhone until you share it. It can hold private texts and codes.")).font(.arc(.footnote)).foregroundStyle(ArcRingPalette.secondaryOnPage).padding(.vertical, 14).arcRow(line: false)
         }
         .arcList().navigationTitle(L("Save as a file")).navigationBarTitleDisplayMode(.inline)
+        .onAppear { if made.isEmpty { Self.sweep() } }
         .onDisappear { for url in made.values { try? FileManager.default.removeItem(at: url) }; made = [:] }
     }
 
@@ -539,7 +552,7 @@ struct ExportPage: View {
             } else {
                 Button {
                     let url = FileManager.default.temporaryDirectory.appendingPathComponent(file)
-                    do { try Data(("\u{FEFF}" + text()).utf8).write(to: url, options: [.atomic, .completeFileProtection]); withAnimation { made[title] = url }; Haptic.success() } catch { problem = error.localizedDescription }
+                    do { try Data(((file.hasSuffix(".vcf") ? "" : "\u{FEFF}") + text()).utf8).write(to: url, options: [.atomic, .completeFileProtection]); withAnimation { made[title] = url }; Haptic.success() } catch { problem = error.localizedDescription }
                 } label: { label("Make the file") }.buttonStyle(.borderless).disabled(count == 0).opacity(count == 0 ? 0.4 : 1)
             }
         }.padding(.vertical, 12).arcRow()
