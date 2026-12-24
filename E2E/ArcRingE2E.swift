@@ -96,7 +96,11 @@ final class ArcRingE2E: XCTestCase {
         func end(_ name: String) {
             for _ in 0..<7 { app.swipeUp(velocity: .fast) }; Thread.sleep(forTimeInterval: 1)
             let top = bar.frame.minY
-            let last = (app.staticTexts.allElementsBoundByIndex + app.buttons.allElementsBoundByIndex).filter { $0.frame.height > 0 && $0.frame.minY < top - 1 && $0.frame.minX >= 0 }.map(\.frame.maxY).max() ?? 0
+            var last: CGFloat = 0
+            for item in app.staticTexts.allElementsBoundByIndex + app.buttons.allElementsBoundByIndex {
+                let f: CGRect = item.frame
+                if f.height > 0, f.minX >= 0, f.minY < top - 1 { last = max(last, f.maxY) }
+            }
             shot("p-end-" + name); check("last row is above the bar: " + name, last <= top + 1 && last > 100, "last \(last), bar \(top)")
         }
         for name in ["Calls", "Contacts", "Messages", "Settings"] { tab(name); Thread.sleep(forTimeInterval: 1); shot("p-" + name); end(name) }
