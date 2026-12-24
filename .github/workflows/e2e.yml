@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   e2e:
-    strategy: { fail-fast: false, matrix: { test: [testCallsAndTexts, testAppleCallScreen] } }
+    strategy: { fail-fast: false, matrix: { test: [testCallsAndTexts, testAppleCallScreen, testVoiceHoles] } }
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:

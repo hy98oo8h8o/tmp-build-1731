@@ -60,7 +60,7 @@ def udp_in():
         if d[3:4] == b"0": S["hellos"] += 1; u.sendto(b"ARC1\0K\0\0" + struct.pack("<I", 16000) + bytes(128), a)
         elif d[3:4] == b"2":
             now = time.time(); n = (len(d) - 12) // 2; v = struct.unpack("<%dh" % n, d[12:12+2*n])
-            if S["last"]: S["gapmax"] = max(S["gapmax"], now - S["last"])
+            if S["last"]: S["gapmax"] = max(S["gapmax"], now - S["last"]); (now - S["last"] > .15) and S.setdefault("gaps", []).append([round(now - S["first"], 2), round(now - S["last"], 2)])
             S["first"] = S["first"] or now; S["last"] = now; S["voice"] += 1; S["samples"] += n; S["rate"] = rate
             S["peak"] = max(S["peak"], max(map(abs, v))); pcm.extend(d[12:12+2*n])
 def udp_out():
@@ -74,7 +74,7 @@ def udp_out():
 def command(line):
     w, _, rest = line.partition(" ")
     if w == "ring":
-        S.update(call=str(uuid.uuid4()).upper(), state="ringing", voice=0, samples=0, peak=0, gapmax=0.0, first=None, last=None, got=[]); pcm.clear(); calls()
+        S.update(call=str(uuid.uuid4()).upper(), state="ringing", voice=0, samples=0, peak=0, gapmax=0.0, gaps=[], first=None, last=None, got=[]); pcm.clear(); calls()
     elif w == "end": S["state"] = None; send(dict(type="call_ended", id=S["call"]))
     elif w == "sms": send(dict(type="sms", id=str(uuid.uuid4()).upper(), sender=NUMBER, body=rest))
     elif w == "drop":

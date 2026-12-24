@@ -137,7 +137,7 @@ struct LooksPage: View {
     }
 
     private var swatches: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollViewReader { reader in ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(ArcLook.all) { look in
                     Button { withAnimation(.easeOut(duration: 0.25)) { shown = look.id } } label: {
@@ -149,10 +149,11 @@ struct LooksPage: View {
                         .frame(width: 54, height: 40).clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(shown == look.id ? ArcRingPalette.textOnPage : ArcRingPalette.hairlineOnPage, lineWidth: shown == look.id ? 2 : 0.7))
                         .frame(height: 48).contentShape(Rectangle())
-                    }.buttonStyle(PressStyle()).accessibilityLabel(L(look.name)).accessibilityAddTraits(shown == look.id ? .isSelected : [])
+                    }.buttonStyle(PressStyle()).accessibilityLabel(L(look.name)).accessibilityAddTraits(shown == look.id ? .isSelected : []).id(look.id)
                 }
             }.padding(.horizontal, 24)
         }
+        .onChange(of: shown, initial: true) { _, id in withAnimation(.easeOut(duration: 0.25)) { reader.scrollTo(id, anchor: .center) } } }
     }
 
     private func iconButton(_ choice: ArcLooks.Icon) -> some View {

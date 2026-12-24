@@ -20,6 +20,7 @@ final class GlassState: ObservableObject {
 
 /// Polished black with a thin edge of light on top. Runs on below the home indicator.
 struct GlassSlab: ViewModifier {
+    @ObservedObject private var looks = ArcLooks.shared
     func body(content: Content) -> some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: GlassState.corner, topTrailingRadius: GlassState.corner, style: .continuous)
         content

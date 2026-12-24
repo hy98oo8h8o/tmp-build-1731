@@ -62,6 +62,25 @@ final class ArcRingE2E: XCTestCase {
         }
     }
 
+    /// Three calls: is there ever a hole in the voice, and when?
+    func testVoiceHoles() {
+        continueAfterFailure = true
+        app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
+        app.launch(); Thread.sleep(forTimeInterval: 3); alerts()
+        check("connects by itself", until(40) { self.sim("stat")["linked"] as? Bool == true }); Thread.sleep(forTimeInterval: 2); alerts()
+        for call in 1...3 {
+            sim("ring"); let answer = app.descendants(matching: .any)["Answer call"].firstMatch
+            guard answer.waitForExistence(timeout: 12) else { check("rings \(call)", false); return }
+            Thread.sleep(forTimeInterval: 1)
+            answer.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).press(forDuration: 0.15, thenDragTo: answer.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)))
+            Thread.sleep(forTimeInterval: 1); alerts(); Thread.sleep(forTimeInterval: 25)
+            let s = sim("stat"), holes = s["gaps"] as? [[Double]] ?? []
+            print("E2E NOTE voice call \(call): packets \(number(s, "voice")), [second of the call, length] of each hole: \(holes)")
+            check("no hole in the voice after the first 3 seconds, call \(call)", number(s, "voice") > 700 && !holes.contains { $0[0] > 3 && $0[1] > 0.3 }, "\(holes)")
+            sim("end"); Thread.sleep(forTimeInterval: 5)
+        }
+    }
+
     func testCallsAndTexts() {
         continueAfterFailure = true
         app.launchEnvironment["ARC_TEST_NO_CALLKIT"] = "1"
@@ -93,7 +112,7 @@ final class ArcRingE2E: XCTestCase {
         Thread.sleep(forTimeInterval: 2); alerts(); Thread.sleep(forTimeInterval: 12)
         let s = sim("stat"); shot("06-in-call")
         check("your voice: packets arrive", number(s, "voice") > 200, "packets \(number(s, "voice"))")
-        check("your voice: right speed", abs(number(s, "per_second") - 16000) < 800, "\(number(s, "per_second")) a second, longest pause \(number(s, "gapmax")) s")
+        check("your voice: right speed", abs(number(s, "per_second") - 16000) < 800, "\(number(s, "per_second")) a second, longest pause \(number(s, "gapmax")) s, holes \(s["gaps"] ?? "")")
         check("your voice: not silent", number(s, "peak") > 300, "peak \(number(s, "peak")) of 32767")
         // 4. mute
         press("Mute"); check("mute reaches the SIM phone", until(5) { self.got(self.sim("stat")).contains("call_action:mute") }); shot("07-muted")
@@ -147,9 +166,9 @@ final class ArcRingE2E: XCTestCase {
         // 12. the new pages
         for (i, name) in ["Calls and texts in numbers", "Speed dial", "Latest codes", "Saved texts", "Reminders", "Quick replies", "Quiet times"].enumerated() {
             tab("Messages"); tab("Settings"); let row = app.buttons[name].firstMatch
-            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            for _ in 0..<8 where !(row.exists && row.frame.maxY < app.frame.height - 160) { app.swipeUp(velocity: .slow) }
             check("page opens: " + name, row.exists && row.isHittable)
-            if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("3\(i)-" + name) }
+            if row.exists { row.tap(); Thread.sleep(forTimeInterval: 1); shot("3\(i)-" + name); check("page has its title: " + name, app.navigationBars.staticTexts[name].firstMatch.exists) }
             let back = app.navigationBars.buttons.firstMatch; if back.exists { back.tap() }
         }
         // 13. every look
@@ -157,7 +176,6 @@ final class ArcRingE2E: XCTestCase {
         for (i, name) in ["Midnight", "Racing Red", "Brushed Silver", "Deep Sea", "Black Cherry", "Champagne", "Porcelain"].enumerated() {
             openLook()
             let swatch = app.buttons[name].firstMatch
-            if !swatch.isHittable { app.buttons.matching(NSPredicate(format: "label IN %@", ["Deep Sea", "Brushed Silver"])).firstMatch.swipeLeft() }
             if swatch.exists { swatch.tap() }
             Thread.sleep(forTimeInterval: 1); if i == 0 { shot("40-looks") }
             let use = app.buttons["Use this look"].firstMatch
@@ -165,6 +183,7 @@ final class ArcRingE2E: XCTestCase {
             if use.exists { use.tap() }
             Thread.sleep(forTimeInterval: 1)
             check("look is on, still on its page: " + name, app.buttons["This is your look"].firstMatch.exists)
+            if i == 1 || i == 3 { sim("ring"); Thread.sleep(forTimeInterval: 3); shot("6\(i)-\(name)-ringing"); sim("end"); Thread.sleep(forTimeInterval: 4) }
             for page in ["Keypad", "Calls", "Messages"] where i < 6 { tab(page); Thread.sleep(forTimeInterval: 0.7); shot("5\(i)-\(name)-\(page)") }
         }
         print("E2E SUMMARY\n" + results.joined(separator: "\n"))

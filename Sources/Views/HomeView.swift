@@ -84,6 +84,10 @@ struct HomeView: View {
                 }.id("\(language.choice)" + looks.look.id)           // a new language builds the page again
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { dock(height: geometry.size.height) }
+            // Pages scroll away under the clock: keep it readable.
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 0).background(Color(hex: looks.look.page[0]).opacity(0.96), ignoresSafeAreaEdges: .top).allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .overlay {
             if connectOpen { ConnectPanel(bridge: bridge) { connectLater = true }.zIndex(10) }
@@ -154,8 +158,8 @@ struct HomeView: View {
                     ArcTabBar(selected: $selectedTab, unread: bridge.unreadTexts)
                 }
             }
-            .id("\(language.choice)" + looks.look.id)
             .glassSlab()
+            .id("\(language.choice)" + looks.look.id)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: tab == .keypad)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: folded)
             .animation(reduceMotion ? GlassState.fade : GlassState.motion, value: bridge.isConnected)

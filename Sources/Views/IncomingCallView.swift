@@ -17,6 +17,8 @@ struct IncomingCallView: View {
     @State private var keypad = false
     @State private var addCall = false
 
+    @ObservedObject private var looks = ArcLooks.shared
+
     init(bridge: BluetoothBridgeService, session: CallSession) {
         self.bridge = bridge
         self.session = session
@@ -36,6 +38,7 @@ struct IncomingCallView: View {
         .ignoresSafeArea(.keyboard)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .tint(ArcRingPalette.textOnGlass)
+        .id(looks.look.id)
         .preferredColorScheme(.dark)
         .onAppear { session.refreshRoute() }
         .onChange(of: session.live) { _, live in

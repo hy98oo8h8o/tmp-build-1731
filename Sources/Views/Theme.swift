@@ -79,6 +79,7 @@ enum ArcSurface {
 /// White porcelain, or the black glass.
 struct ArcBackground: View {
     var surface = ArcSurface.page
+    @ObservedObject private var looks = ArcLooks.shared      // it has no other input, so without this it kept the old colours
     var body: some View {
         Group {
             if surface == .page {

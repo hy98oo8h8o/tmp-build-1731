@@ -24,7 +24,7 @@ struct MessagesListView: View {
         _compose = compose
     }
 
-    private enum Filter: String, CaseIterable { case all = "All", unread = "Unread", people = "People", codes = "Codes", ads = "Advertisements" }
+    private enum Filter: String, CaseIterable { case all = "All", unread = "Unread", people = "People", codes = "Codes", ads = "Ads" }
 
     private func fits(_ row: Conversation, last: RelayMessage?) -> Bool {
         switch filter {
