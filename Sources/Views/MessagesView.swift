@@ -497,7 +497,15 @@ struct ConversationView: View {
                         Text(L("%@ texts", ArcFormat.count(parts))).font(.arc(.caption)).foregroundStyle(ArcRingPalette.secondaryOnGlass).padding(.bottom, 20)
                     }
                     if !empty {
-                        Menu {
+                        // A plain button: a tap must always send. Holding it offers the times.
+                        Button(action: send) {
+                            Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(ArcRingPalette.textOnSilver)
+                                .frame(width: 44, height: 36)
+                                .background(ready ? ArcRingPalette.silverFill : ArcRingPalette.silverFillOff, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .frame(width: 56, height: 56).contentShape(Rectangle())
+                        }.buttonStyle(PressStyle())
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contextMenu {
                             let calendar = Calendar.current, now = Date()
                             Section(L("Send later")) {
                                 Button(L("In 1 hour")) { sendLater(at: now.addingTimeInterval(3600)) }
@@ -505,12 +513,7 @@ struct ConversationView: View {
                                 if let next = calendar.date(byAdding: .day, value: 1, to: now), let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: next) { Button(ArcFormat.ahead(morning)) { sendLater(at: morning) } }
                                 Button(L("Choose a time…")) { choosingTime = true }
                             }
-                        } label: {
-                            Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(ArcRingPalette.textOnSilver)
-                                .frame(width: 44, height: 36)
-                                .background(ready ? ArcRingPalette.silverFill : ArcRingPalette.silverFillOff, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .frame(width: 56, height: 56).contentShape(Rectangle())
-                        } primaryAction: { send() }
+                        }
                         .accessibilityLabel(L("Send")).accessibilityHint(L("Hold to send it later")).transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
